@@ -15,6 +15,28 @@ type AppRelease = {
 // Versiones públicas, de más reciente a más antigua. Guía: docs/RELEASES.md.
 export const APP_RELEASES: readonly AppRelease[] = [
   {
+    version: "1.3.0",
+    date: "2026-12-07",
+    summary: "Registra costos con más precisión, elimina productos sin historial y cobra en bolívares con un redondeo consistente.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Costos con hasta cuatro decimales",
+        description: "Registra los costos de tus productos con hasta cuatro decimales para calcular precios y márgenes con mayor precisión.",
+      },
+      {
+        kind: "feature",
+        title: "Borrado seguro de productos",
+        description: "Elimina del catálogo los productos que no tengan ventas ni ajustes de inventario. Si tienen historial, puedes desactivarlos.",
+      },
+      {
+        kind: "fix",
+        title: "Redondeo consistente en bolívares",
+        description: "En las ventas nuevas, el importe en bolívares se redondea hacia arriba por artículo o porción. La suma exacta de esos importes se muestra en el total, el comprobante y WhatsApp. Los comprobantes anteriores se conservan tal como se emitieron.",
+      },
+    ],
+  },
+  {
     version: "1.2.0",
     date: "2026-12-03",
     summary: "Atiende dos ventas a la vez y calcula el vuelto en el punto de venta.",
