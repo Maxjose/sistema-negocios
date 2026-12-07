@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import type { AccentTheme } from "@/features/catalog/types";
 import { quantityFromInput } from "@/features/catalog/measurement";
 import { productCostSchema } from "@/features/catalog/product-cost";
+import { getProductDeleteEligibility } from "@/features/catalog/data";
 
 export type CatalogState = { error?: string; success?: string };
 const accentSchema = z.enum(["default", "emerald", "blue", "violet", "rose", "amber", "cyan"]);
@@ -292,6 +293,41 @@ export async function updateProduct(
   return { success: "Producto actualizado." };
 }
 
+export async function deleteProduct(id: string): Promise<CatalogState> {
+  const { businessId, supabase } = await context();
+  if (!z.uuid().safeParse(id).success) return { error: "El producto no existe." };
+
+  const historyError = "El producto tiene ventas o ajustes de inventario. Puedes cambiar su estado a Inactivo.";
+  const eligible = await getProductDeleteEligibility(id);
+  if (eligible === false) return { error: historyError };
+  if (eligible === null) return { error: "No se pudo comprobar el historial. Intenta nuevamente." };
+
+  const { data: deleted, error } = await supabase.from("products").delete()
+    .eq("business_id", businessId).eq("id", id).select("image_path").maybeSingle();
+  if (error?.code === "23503" || error?.code === "23001") return { error: historyError };
+  if (error) return { error: "No se pudo eliminar el producto. Intenta nuevamente." };
+  if (!deleted) return { error: "El producto ya no está disponible." };
+
+  const path = deleted.image_path;
+  if (path?.startsWith(`${businessId}/`)) {
+    // A restored backup can reference the same file from more than one record.
+    const [products, business] = await Promise.all([
+      supabase.from("products").select("id").eq("image_path", path).limit(1),
+      supabase.from("businesses").select("id").eq("id", businessId).eq("logo_path", path).maybeSingle(),
+    ]);
+    if (products.error || business.error) {
+      console.error("No se pudo comprobar si la foto eliminada sigue en uso.", { productId: id });
+    } else if (!products.data.length && !business.data) {
+      const { error: storageError } = await supabase.storage.from("business-assets").remove([path]);
+      if (storageError) console.error("No se pudo limpiar la foto del producto eliminado.", { productId: id, code: storageError.name });
+    }
+  }
+
+  revalidatePath("/products");
+  revalidatePath("/");
+  redirect("/products");
+}
+
 const adjustmentSchema = z.object({
   new_quantity: z.coerce.number().int().min(0),
   reason: z.string().trim().min(3).max(250),
@@ -332,8 +368,13 @@ export async function uploadProductImage(
   const path = `${businessId}/products/${id}.${extension}`;
   const { error: uploadError } = await supabase.storage.from("business-assets").upload(path, file, { contentType: file.type, upsert: true });
   if (uploadError) return { error: uploadError.message };
-  const { error } = await supabase.from("products").update({ image_path: path }).eq("id", id);
+  const { data: updated, error } = await supabase.from("products").update({ image_path: path })
+    .eq("id", id).select("id").maybeSingle();
   if (error) return { error: error.message };
+  if (!updated) {
+    await supabase.storage.from("business-assets").remove([path]);
+    return { error: "El producto ya no está disponible." };
+  }
   await audit({ action: "product.image_updated", type: "product", id, businessId, actorId: profile.id, after: { image_path: path } });
   revalidatePath(`/products/${id}`);
   return { success: "Imagen actualizada." };

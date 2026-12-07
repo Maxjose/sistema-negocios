@@ -23,6 +23,7 @@ export const auditActionLabels: Record<string, string> = {
   "auth.password_changed": "Contraseña cambiada",
   "product.created": "Producto creado",
   "product.updated": "Producto actualizado",
+  "product.deleted": "Producto eliminado",
   "product.stock_updated": "Existencia actualizada",
   "product.image_updated": "Imagen de producto actualizada",
   "category.created": "Categoría creada",

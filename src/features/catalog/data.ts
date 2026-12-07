@@ -78,6 +78,16 @@ export async function getProduct(id: string): Promise<Product | null> {
   return products.find((product) => product.id === id) ?? null;
 }
 
+export async function getProductDeleteEligibility(productId: string) {
+  const supabase = await ownerClient();
+  const [sales, adjustments] = await Promise.all([
+    supabase.from("sale_items").select("id", { count: "exact", head: true }).eq("product_id", productId),
+    supabase.from("inventory_adjustments").select("id", { count: "exact", head: true }).eq("product_id", productId),
+  ]);
+  if (sales.error || adjustments.error) return null;
+  return sales.count === 0 && adjustments.count === 0;
+}
+
 export async function getInventoryAdjustments(productId: string) {
   const supabase = await ownerClient();
   const { data, error } = await supabase
