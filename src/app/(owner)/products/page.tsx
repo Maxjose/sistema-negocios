@@ -7,6 +7,7 @@ import { ProductImportForm } from "@/features/catalog/product-import-form";
 import { ProductCreateDialog } from "@/features/catalog/product-create-dialog";
 import { formatMoney } from "@/lib/money";
 import { getCurrencyDisplayConfig } from "@/features/currency/data";
+import { getPricingConfig } from "@/features/pricing/data";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
 
 function stockLabel(stock: number, threshold: number) {
@@ -18,7 +19,7 @@ function stockLabel(stock: number, threshold: number) {
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; stock?: string }> }) {
   const filters = await searchParams;
   const query = filters.q?.trim().toLowerCase() ?? "";
-  const [allProducts, features, categories, currencyConfig] = await Promise.all([getProducts(), getBusinessFeatures(), getCategories(), getCurrencyDisplayConfig()]);
+  const [allProducts, features, categories, currencyConfig, pricingConfig] = await Promise.all([getProducts(), getBusinessFeatures(), getCategories(), getCurrencyDisplayConfig(), getPricingConfig()]);
   const products = allProducts.filter((product) => {
     const matchesQuery = !query || product.name.toLowerCase().includes(query) || product.sku?.toLowerCase().includes(query);
     const matchesStock = !features.use_stock || !filters.stock ||
@@ -41,7 +42,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           <CsvDownloadButton filename="productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta", "activo"]} label="Exportar" rows={exportRows} />
           <ProductImportForm />
           <CsvDownloadButton filename="plantilla-productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta"]} label="Plantilla" rows={[["Producto ejemplo", "SKU-001", "", "", 10, 15, 20, 5, "unidad"], ["Queso ejemplo", "QUESO-001", "", "", 6, 10, 5.5, 1, "peso"]]} />
-          <ProductCreateDialog categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} useStock={features.use_stock} />
+          <ProductCreateDialog pricingConfig={pricingConfig} categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} useStock={features.use_stock} />
         </div>
       </div>
       <form className={`mt-6 grid gap-3 rounded-2xl border bg-surface p-4 ${features.use_stock ? "sm:grid-cols-[1fr_12rem_auto]" : "sm:grid-cols-[1fr_auto]"}`}>

@@ -1,0 +1,67 @@
+type ReleaseChange = {
+  kind: "feature" | "fix";
+  title: string;
+  description: string;
+};
+
+type AppRelease = {
+  version: string;
+  date: string;
+  summary: string;
+  changes: readonly ReleaseChange[];
+};
+
+// Solo cambios importantes para los negocios; excluir ajustes del panel administrativo.
+// Versiones públicas, de más reciente a más antigua. Guía: docs/RELEASES.md.
+export const APP_RELEASES: readonly AppRelease[] = [
+  {
+    version: "1.2.0",
+    date: "2026-12-03",
+    summary: "Atiende dos ventas a la vez y calcula el vuelto en el punto de venta.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Dos carritos abiertos",
+        description: "Alterna entre dos ventas sin perder los productos, el cliente ni los datos de pago. Al cobrar una, puedes retomar la otra desde el comprobante.",
+      },
+      {
+        kind: "feature",
+        title: "Vuelto en efectivo",
+        description: "Indica cuánto efectivo recibiste y consulta el vuelto antes de confirmar, incluso si combinas varios métodos de pago. El comprobante conserva los dos importes en la moneda base del negocio.",
+      },
+    ],
+  },
+  {
+    version: "1.1.0",
+    date: "2026-10-09",
+    summary: "Cuentas individuales para el equipo de tu negocio.",
+    changes: [
+      { kind: "feature", title: "Usuarios vendedores", description: "Crea vendedores desde Configuración → Equipo, autoriza descuentos o crédito y desactiva cuentas conservando su historial. Cada vendedor puede registrar ventas y consultar sus propias operaciones." },
+      { kind: "feature", title: "Identificación de quien realizó cada venta", description: "Consulta el nombre del usuario en el historial y en el comprobante de cada venta. Filtra las operaciones por integrante del equipo y exporta esta información." },
+    ],
+  },
+  {
+    version: "1.0.0",
+    date: "2026-10-09",
+    summary: "Inicio del registro de versiones con las funciones importantes incorporadas recientemente.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Precios por porcentaje",
+        description: "Elige precio fijo, incremento individual sobre el costo o porcentaje global de la tienda. Al cambiar el porcentaje global, los productos vinculados se actualizan y las ventas anteriores conservan sus precios.",
+      },
+      {
+        kind: "feature",
+        title: "Notificaciones para los negocios",
+        description: "Recibe avisos informativos, importantes o urgentes del administrador, consulta su historial y confirma su lectura desde tu perfil.",
+      },
+      {
+        kind: "feature",
+        title: "Instalación guiada de la aplicación",
+        description: "Instala Monii desde Chrome o Android cuando el navegador lo permita. En iPhone y iPad, consulta las instrucciones para añadirla a la pantalla de inicio.",
+      },
+    ],
+  },
+];
+
+export const CURRENT_APP_VERSION = APP_RELEASES[0].version;

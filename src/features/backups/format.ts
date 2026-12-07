@@ -66,7 +66,7 @@ export function validateRelations(content: BackupContent) {
       if (!businesses.has(String(item.business_id))) throw new BackupError(`Datos de otro negocio en ${table}.`);
     }
   }
-  for (const item of data.profiles) if (!["owner", "super_admin"].includes(String(item.role))) throw new BackupError("Rol inválido.");
+  for (const item of data.profiles) if (!["owner", "seller", "super_admin"].includes(String(item.role))) throw new BackupError("Rol inválido.");
   for (const item of data.products) relation(item, "category_id", "categories", item.business_id, true);
   for (const item of data.sales) {
     relation(item, "created_by", "profiles", item.business_id);

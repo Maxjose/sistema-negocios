@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Product } from "@/features/catalog/types";
+import type { PosProduct } from "@/features/catalog/types";
 import { formatQuantity, lineAmount, quantityFromInput } from "@/features/catalog/measurement";
 import { formatMoney } from "@/lib/money";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 
 export function WeightDialog({ product, current, useStock, config, onClose, onConfirm }: {
-  product: Product; current: number; useStock: boolean; config: CurrencyDisplayConfig;
+  product: PosProduct; current: number; useStock: boolean; config: CurrencyDisplayConfig;
   onClose: () => void; onConfirm: (grams: number) => void;
 }) {
   const [value, setValue] = useState(current ? String(current) : "");

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { formatActivityTime } from "@/features/admin/activity-time";
 
 import {
   auditActionLabels,
@@ -58,6 +59,7 @@ export default async function ActivityPage({
     <div>
       <p className="text-sm text-muted">Acciones sensibles de la plataforma</p>
       <h2 className="mt-1 text-2xl font-bold tracking-tight">Actividad</h2>
+      <p className="mt-2 text-xs text-muted">Fechas y horas de Venezuela (UTC−4).</p>
       <form className="mt-6 grid gap-3 rounded-2xl border bg-surface p-4 md:grid-cols-2 xl:grid-cols-6">
         <select className="h-11 rounded-xl border px-3 text-sm" defaultValue={filters.business} name="business">
           <option value="">Todos los negocios</option>
@@ -88,8 +90,8 @@ export default async function ActivityPage({
                     {entry.profiles?.full_name ?? "Sistema"} · {entry.businesses?.name ?? "Plataforma"}
                   </p>
                 </div>
-                <time className="text-xs text-muted">
-                  {new Intl.DateTimeFormat("es-VE", { dateStyle: "medium", timeStyle: "short" }).format(new Date(entry.created_at))}
+                <time className="text-xs text-muted" dateTime={entry.created_at}>
+                  {formatActivityTime(entry.created_at)}
                 </time>
               </li>
             ))}

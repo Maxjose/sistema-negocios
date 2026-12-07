@@ -9,6 +9,7 @@ export type Category = {
 export type PaymentMethod = {
   id: string;
   name: string;
+  is_cash?: boolean;
   is_active: boolean;
   display_order: number;
 };
@@ -27,6 +28,8 @@ export type BusinessFeatures = {
 export type AccentTheme = "default" | "emerald" | "blue" | "violet" | "rose" | "amber" | "cyan";
 
 export type Product = {
+  pricing_mode: import("@/features/pricing/types").PricingMode;
+  markup_percent: number | null;
   sale_unit: import("./measurement").SaleUnit;
   id: string;
   name: string;
@@ -42,3 +45,5 @@ export type Product = {
   categories: { name: string } | null;
   created_at: string;
 };
+
+export type PosProduct = Omit<Product, "cost_price" | "pricing_mode" | "markup_percent">;

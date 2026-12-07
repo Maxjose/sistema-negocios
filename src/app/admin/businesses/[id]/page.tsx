@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { BusinessForm } from "@/features/admin/business-form";
 import { BusinessFeaturesForm } from "@/features/admin/business-features-form";
 import { BusinessPlanForm } from "@/features/admin/business-plan-form";
+import { BusinessTeam } from "@/features/admin/business-team";
 import { getBusiness } from "@/features/admin/data";
 import { LogoForm } from "@/features/admin/logo-form";
 import { BackupPanel } from "@/features/backups/backup-panel";
@@ -20,7 +21,7 @@ export default async function BusinessDetailPage({
 }) {
   const { id } = await params;
   const { tab } = await searchParams;
-  const activeTab = tab === "features" || tab === "plan" || tab === "backups" ? tab : "information";
+  const activeTab = tab === "features" || tab === "plan" || tab === "backups" || tab === "team" ? tab : "information";
   const business = await getBusiness(id);
   if (!business) notFound();
 
@@ -76,6 +77,7 @@ export default async function BusinessDetailPage({
         <Link className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeTab === "plan" ? "border-brand text-brand" : "border-transparent text-muted"}`} href={`/admin/businesses/${id}?tab=plan`}>
           Plan
         </Link>
+        <Link aria-current={activeTab === "team" ? "page" : undefined} className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeTab === "team" ? "border-brand text-brand" : "border-transparent text-muted"}`} href={`/admin/businesses/${id}?tab=team`}>Equipo</Link>
         <Link className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeTab === "backups" ? "border-brand text-brand" : "border-transparent text-muted"}`} href={`/admin/businesses/${id}?tab=backups`}>Respaldos</Link>
       </nav>
 
@@ -102,6 +104,8 @@ export default async function BusinessDetailPage({
           </p>
           <BusinessFeaturesForm business={business} />
         </section>
+      ) : activeTab === "team" ? (
+        <BusinessTeam businessId={business.id} />
       ) : activeTab === "backups" ? (
         <BackupPanel businessId={id} />
       ) : (

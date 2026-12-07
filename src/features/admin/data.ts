@@ -1,4 +1,5 @@
 import "server-only";
+import { getActivityDateBounds } from "./activity-time";
 
 import { requireRole } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -98,12 +99,9 @@ export async function getAuditLogs(
   if (filters.businessId) query = query.eq("business_id", filters.businessId);
   if (filters.actorId) query = query.eq("actor_user_id", filters.actorId);
   if (filters.action) query = query.eq("action", filters.action);
-  if (filters.from) query = query.gte("created_at", `${filters.from}T00:00:00`);
-  if (filters.to) {
-    const until = new Date(`${filters.to}T00:00:00Z`);
-    until.setUTCDate(until.getUTCDate() + 1);
-    query = query.lt("created_at", until.toISOString());
-  }
+  const { start, end } = getActivityDateBounds(filters.from, filters.to);
+  if (start) query = query.gte("created_at", start);
+  if (end) query = query.lt("created_at", end);
   const { data, error } = await query;
 
   if (error) throw new Error(`Unable to load audit logs: ${error.message}`);
@@ -129,12 +127,9 @@ export async function getAuditLogPage(
   if (filters.businessId) query = query.eq("business_id", filters.businessId);
   if (filters.actorId) query = query.eq("actor_user_id", filters.actorId);
   if (filters.action) query = query.eq("action", filters.action);
-  if (filters.from) query = query.gte("created_at", `${filters.from}T00:00:00`);
-  if (filters.to) {
-    const until = new Date(`${filters.to}T00:00:00Z`);
-    until.setUTCDate(until.getUTCDate() + 1);
-    query = query.lt("created_at", until.toISOString());
-  }
+  const { start, end } = getActivityDateBounds(filters.from, filters.to);
+  if (start) query = query.gte("created_at", start);
+  if (end) query = query.lt("created_at", end);
   const { data, count, error } = await query;
   if (error) throw new Error(`Unable to load audit log page: ${error.message}`);
   return { entries: data as unknown as AuditLog[], total: count ?? 0 };

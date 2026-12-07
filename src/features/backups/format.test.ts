@@ -15,6 +15,15 @@ function fixture(): BackupContent {
     snapshot: { schema: "a".repeat(32), captured_at: "2026-10-08T12:00:00+00:00", data }, assets: [] };
 }
 describe("backup archives", () => {
+  it.each(["platform", "business"] as const)("preserves a seller and their sale in a %s backup", (scope) => {
+    const content = fixture();
+    content.scope = scope;
+    content.business_id = scope === "platform" ? null : business;
+    const seller = "00000000-0000-4000-8000-000000000004";
+    content.snapshot.data.profiles.push({ id: seller, business_id: business, role: "seller", status: "active", can_discount: false, can_credit: true });
+    content.snapshot.data.sales.push({ id: "00000000-0000-4000-8000-000000000005", business_id: business, created_by: seller });
+    expect(decodeBackup(encodeBackup(content), content.source_project, content.business_id)).toEqual(content);
+  });
   it("round-trips quantities, UTF-8 text and immutable historic data", () => {
     const content = fixture();
     expect(decodeBackup(encodeBackup(content), content.source_project, business)).toEqual(content);

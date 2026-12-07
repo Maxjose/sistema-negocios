@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Grid2X2, List, Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
+import { startTransition, useActionState, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, ChevronDown, ChevronUp, Grid2X2, List, Minus, Package, Plus, ShoppingCart, Trash2 } from "lucide-react";
 
 import { formatQuantity, lineAmount } from "@/features/catalog/measurement";
 import { WeightDialog } from "@/features/sales/weight-dialog";
@@ -9,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import type {
   BusinessFeatures,
   PaymentMethod,
-  Product,
+  PosProduct,
 } from "@/features/catalog/types";
 import { confirmSale, type SaleState } from "@/features/sales/actions";
 import { formatMoney } from "@/lib/money";
@@ -21,9 +22,12 @@ import { BarcodeScanner, type BarcodeFeedback } from "@/features/sales/barcode-s
 import { findProductByBarcode } from "@/features/sales/barcode";
 import { playBarcodeSuccessSound, prepareBarcodeSuccessSound } from "@/features/sales/barcode-sound";
 
-type CartItem = { product: Product; quantity: number };
-type Payment = { payment_method_id: string; amount: number };
-const initialState: SaleState = {};
+import { cartSlots, createCartStore, emptyPayment, type CartDraft, type CartSlot } from "./cart-drafts";
+
+type Payment = CartDraft["payments"][number];
+type CheckoutState = { error?: string; slot?: CartSlot; demoComplete?: boolean; resume?: CartSlot };
+const toCents = (amount: number) => Math.round(amount * 100);
+const initialState: CheckoutState = {};
 
 export function PosForm({
   products,
@@ -31,30 +35,71 @@ export function PosForm({
   features,
   customers,
   currencyConfig,
+  confirmAction = confirmSale,
+  draftScope,
+  initialSlot,
+  demo = false,
 }: {
-  products: Product[];
+  products: PosProduct[];
   methods: PaymentMethod[];
   features: BusinessFeatures;
   customers: SaleCustomer[];
   currencyConfig: CurrencyDisplayConfig;
+  confirmAction?: (state: SaleState, formData: FormData) => Promise<SaleState>;
+  draftScope?: string;
+  initialSlot?: CartSlot;
+  demo?: boolean;
 }) {
-  const [weightProduct, setWeightProduct] = useState<Product | null>(null);
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const cartRef = useRef<CartItem[]>([]);
+  const router = useRouter();
+  const [store] = useState(() => createCartStore(draftScope, initialSlot));
+  const { active, drafts } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
+  const draft = drafts[active];
+  const { payments, customerId: selectedCustomerId } = draft;
+  const discount = features.allow_discounts ? draft.discount : 0;
+  const saleType = features.enable_credits ? draft.saleType : "cash";
+  const [weightProduct, setWeightProduct] = useState<PosProduct | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const [discount, setDiscount] = useState(0);
-  const [payments, setPayments] = useState<Payment[]>([
-    { payment_method_id: "", amount: 0 },
-  ]);
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [catalogView, setCatalogView] = useState<"grid" | "list">("grid");
-  const [saleType, setSaleType] = useState<"cash" | "credit">("cash");
-  const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [barcodeFeedback, setBarcodeFeedback] = useState<BarcodeFeedback | null>(null);
-  const [state, action, pending] = useActionState(confirmSale, initialState);
+  const checkoutLock = useRef(false);
+  const [state, action, pending] = useActionState(async (_previous: CheckoutState, form: FormData): Promise<CheckoutState> => {
+    const slot = form.get("cart_slot") === "1" ? 1 : 0;
+    if (checkoutLock.current || store.getSnapshot().active !== slot) return initialState;
+    checkoutLock.current = true;
+    try {
+      const result = await confirmAction({}, form);
+      if (!result.saleId) {
+        if (result.refreshCatalog) router.refresh();
+        return { error: result.error ?? "No se pudo confirmar la venta.", slot };
+      }
+      const other = slot === 0 ? 1 : 0;
+      const resume = store.getSnapshot().drafts[other].items.length ? other : undefined;
+      store.clear(slot, resume ?? slot);
+      if (demo) {
+        setMobileCartOpen(false);
+        return { demoComplete: true, slot, resume };
+      }
+      router.push(`/sales/${encodeURIComponent(result.saleId)}${resume === undefined ? "" : `?continuar=${resume + 1}`}`);
+      return initialState;
+    } finally {
+      checkoutLock.current = false;
+    }
+  }, initialState);
+
+  const catalog = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
+  const cart = draft.items.flatMap((item) => {
+    const product = catalog.get(item.id);
+    return product?.is_active && product.sale_unit === item.saleUnit ? [{ product, quantity: item.quantity }] : [];
+  });
+  const unavailable = draft.items.filter(({ id, saleUnit }) => {
+    const product = catalog.get(id);
+    return !product?.is_active || product.sale_unit !== saleUnit;
+  });
+  const exceedsStock = features.use_stock && cart.some(({ product, quantity }) => quantity > product.stock_quantity);
   const visible = products.filter(
     (product) =>
       product.is_active &&
@@ -64,25 +109,50 @@ export function PosForm({
         product.name.toLowerCase().includes(query.toLowerCase()) ||
         product.sku?.toLowerCase().includes(query.toLowerCase())),
   );
-  const subtotal = useMemo(
-    () =>
-      cart.reduce(
-        (sum, item) =>
-          sum + lineAmount(Number(item.product.sale_price), item.quantity, item.product.sale_unit),
-        0,
-      ),
-    [cart],
-  );
+  const subtotal = cart.reduce((sum, item) => sum + lineAmount(Number(item.product.sale_price), item.quantity, item.product.sale_unit), 0);
   const total = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
-  const paymentTotal = payments.reduce(
-    (sum, payment) => sum + payment.amount,
-    0,
-  );
+  const activeMethods = methods.filter((method) => method.is_active);
+  const cashMethods = new Set(activeMethods.filter((method) => method.is_cash).map((method) => method.id));
+  const cashRows = payments.filter((payment) => cashMethods.has(payment.payment_method_id));
+  const nonCashCents = payments.reduce((sum, payment) => sum + (cashMethods.has(payment.payment_method_id) ? 0 : toCents(payment.amount)), 0);
+  const paymentDetails = payments.map((payment) => {
+    const isCash = cashMethods.has(payment.payment_method_id);
+    const autoAmount = payments.length === 1 || (isCash && cashRows.length === 1);
+    const netCents = payments.length === 1 ? toCents(total)
+      : autoAmount ? Math.max(0, toCents(total) - nonCashCents) : toCents(payment.amount);
+    const received = isCash && payment.cash_received ? Number(payment.cash_received) : undefined;
+    return { isCash, autoAmount, netCents, received };
+  });
+  const unassignedCents = toCents(total) - paymentDetails.reduce((sum, payment) => sum + payment.netCents, 0);
+  const invalidPayments = payments.some((payment, index) => {
+    const { netCents, received } = paymentDetails[index];
+    return !activeMethods.some((method) => method.id === payment.payment_method_id)
+      || netCents <= 0 || netCents >= 100_000_000_000_000
+      || (received !== undefined && (toCents(received) < netCents || received >= 1_000_000_000_000));
+  });
+  const money = (amount: number) => formatMoney(amount, currencyConfig.baseCurrency);
+
+  function updatePayment(index: number, fields: Partial<Payment>) {
+    setPayments((current) => current.map((payment, position) => position === index ? { ...payment, ...fields } : payment));
+  }
+  function updateDraft(fields: Partial<CartDraft>) {
+    store.update((current) => ({ ...current, ...fields }));
+  }
+  function setPayments(change: (current: Payment[]) => Payment[]) {
+    store.update((current) => ({ ...current, payments: change(current.payments) }));
+  }
+  function selectCart(slot: CartSlot) {
+    if (checkoutLock.current || active === slot) return;
+    setWeightProduct(null);
+    setShowClearDialog(false);
+    setBarcodeFeedback(null);
+    store.select(slot);
+  }
   const categories = [...new Set(products.map((product) => product.categories?.name).filter(Boolean))] as string[];
-  const selectedCustomer = customers.find((customer) => customer.id === selectedCustomerId);
-  useEffect(() => {
-    cartRef.current = cart;
-  }, [cart]);
+  const selectedCustomer = customers.find((customer) => customer.id === selectedCustomerId && customer.is_active);
+  const showCustomer = saleType === "credit" || features.enable_customers;
+  const missingCustomer = showCustomer && Boolean(selectedCustomerId) && !selectedCustomer;
+  const resumeDemo = state.resume;
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if (event.key === "/" && document.activeElement?.tagName !== "INPUT") {
@@ -93,21 +163,24 @@ export function PosForm({
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
-  const setQuantity = (product: Product, quantity: number) => {
-    if (quantity <= 0) {
-      setCart((items) => items.filter((item) => item.product.id !== product.id));
-      return;
-    }
-    if (!Number.isSafeInteger(quantity) || quantity > 2_147_483_647 || (features.use_stock && quantity > product.stock_quantity)) return;
-    setCart((items) =>
-      items.some((item) => item.product.id === product.id)
-        ? items.map((item) =>
-            item.product.id === product.id ? { ...item, quantity } : item,
-          )
-        : [...items, { product, quantity }],
-    );
-  };
+  const setQuantity = useCallback((product: PosProduct, quantity: number) => {
+    if (checkoutLock.current || !Number.isSafeInteger(quantity) || quantity > 2_147_483_647) return false;
+    const current = store.getSnapshot();
+    const draft = current.drafts[current.active];
+    const existing = draft.items.find((item) => item.id === product.id);
+    if (features.use_stock && quantity > product.stock_quantity && (!existing || quantity >= existing.quantity)) return false;
+    if (!existing && draft.items.length >= 100) return false;
+    const updated = { id: product.id, name: product.name, saleUnit: product.sale_unit, quantity };
+    store.update((value) => ({
+      ...value,
+      items: quantity <= 0 ? value.items.filter((item) => item.id !== product.id)
+        : existing ? value.items.map((item) => item.id === product.id ? updated : item)
+          : [...value.items, updated],
+    }));
+    return true;
+  }, [features.use_stock, store]);
   const addProductByBarcode = useCallback((code: string) => {
+    if (checkoutLock.current) return false;
     const product = findProductByBarcode(products, code);
     if (!product || !product.is_active) {
       setBarcodeFeedback({ kind: "error", message: `No hay un producto activo con el código ${code.trim()}.` });
@@ -119,26 +192,37 @@ export function PosForm({
       setBarcodeFeedback({ kind: "success", message: `Introduce el peso de ${product.name}.` });
       return true;
     }
-    const items = cartRef.current;
-    const current = items.find((item) => item.product.id === product.id)?.quantity ?? 0;
-    if (features.use_stock && current >= product.stock_quantity) {
-      setBarcodeFeedback({ kind: "error", message: `${product.name} no tiene más unidades disponibles.` });
+    const workspace = store.getSnapshot();
+    const current = workspace.drafts[workspace.active].items.find((item) => item.id === product.id && item.saleUnit === product.sale_unit)?.quantity ?? 0;
+    if (!setQuantity(product, current + 1)) {
+      setBarcodeFeedback({ kind: "error", message: `No se pudo agregar otra unidad de ${product.name}. Revisa la existencia y el carrito.` });
       return false;
     }
 
-    const nextItems = items.some((item) => item.product.id === product.id)
-      ? items.map((item) => item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
-      : [...items, { product, quantity: 1 }];
-    cartRef.current = nextItems;
-    setCart(nextItems);
     setBarcodeFeedback({ kind: "success", message: `${product.name} agregado al carrito.` });
     void playBarcodeSuccessSound();
     return true;
-  }, [features.use_stock, products]);
+  }, [products, setQuantity, store]);
 
   return (
-    <form action={action} className="grid gap-6 xl:grid-cols-[1fr_24rem]">
-      <section className="pb-20 xl:pb-0">
+    <form method="post" onSubmit={(event) => {
+      event.preventDefault();
+      if (checkoutLock.current || pending) return;
+      const form = new FormData(event.currentTarget);
+      startTransition(() => action(form));
+    }}>
+      <fieldset disabled={pending} className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <input name="cart_slot" type="hidden" value={active} />
+      <section className="min-w-0 pb-32 xl:pb-0">
+        {state.demoComplete && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-accent p-3 text-sm" role="status">
+            <span>Venta {Number(state.slot) + 1} completada en la demostración.</span>
+            {resumeDemo !== undefined && <button className="font-semibold text-brand-strong" type="button" onClick={() => {
+              selectCart(resumeDemo);
+              setMobileCartOpen(true);
+            }}>Continuar venta {resumeDemo + 1}</button>}
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <input
             className="h-12 min-w-0 flex-1 rounded-xl border bg-surface px-4"
@@ -199,19 +283,34 @@ export function PosForm({
       </section>
 
       {mobileCartOpen && <button aria-label="Minimizar carrito" className="fixed inset-0 z-20 bg-black/35 backdrop-blur-[1px] xl:hidden" onClick={() => setMobileCartOpen(false)} type="button" />}
-      <aside className={cn("fixed inset-x-3 bottom-[calc(4.5rem_+_env(safe-area-inset-bottom))] z-40 rounded-2xl border bg-surface shadow-2xl transition-[max-height] xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-20 xl:z-auto xl:h-fit xl:max-h-none xl:overflow-visible xl:p-5 xl:shadow-none", mobileCartOpen ? "max-h-[calc(100dvh_-_11rem_-_env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain p-5" : "max-h-16 overflow-hidden p-0")}>
-        <button aria-expanded={mobileCartOpen} className="flex h-16 w-full items-center gap-3 px-4 text-left xl:hidden" onClick={() => setMobileCartOpen((open) => !open)} type="button">
-          <span className="relative grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-brand-strong"><ShoppingCart className="size-5" />{cart.length > 0 && <span className="absolute -right-1.5 -top-1.5 grid min-w-5 place-items-center rounded-full bg-brand px-1 text-[0.65rem] font-bold leading-5 text-white">{cart.length}</span>}</span>
-          <span className="min-w-0 flex-1"><span className="block text-sm font-bold">{cart.length === 0 ? "Carrito vacío" : "Venta actual"}</span><span className="block truncate text-xs text-muted">{cart.length === 0 ? "Toca para ver el carrito" : `${formatMoney(total, currencyConfig.baseCurrency)} · ${cart.length} ${cart.length === 1 ? "producto" : "productos"}`}</span></span>
-          <span className="flex items-center gap-1 text-xs font-semibold text-brand">{mobileCartOpen ? <><span>Cerrar</span><ChevronDown className="size-4" /></> : <><span>Ver</span><ChevronUp className="size-4" /></>}</span>
+      <aside className="fixed inset-x-3 bottom-[calc(4.5rem_+_env(safe-area-inset-bottom))] z-40 flex max-h-[calc(100dvh_-_10rem_-_env(safe-area-inset-bottom))] flex-col overflow-hidden rounded-2xl border bg-surface shadow-2xl xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-0 xl:z-auto xl:max-h-[calc(100dvh_-_9rem)] xl:self-start xl:shadow-none">
+        <div aria-label="Carritos de venta" role="group" className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-background p-1 m-2 xl:mx-4 xl:mt-4">
+          {cartSlots.map((slot) => {
+            const count = drafts[slot].items.length;
+            const summary = count ? `${count} ${count === 1 ? "producto" : "productos"}` : "Vacía";
+            return <button aria-label={`Venta ${slot + 1} ${summary}`} aria-pressed={active === slot} className={cn(
+              "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-2 rounded-lg px-1.5 py-1.5 text-sm font-bold transition-colors focus-visible:outline-2 focus-visible:outline-brand motion-reduce:transition-none",
+              active === slot ? "bg-brand text-white" : "text-muted hover:bg-surface hover:text-foreground",
+            )} key={slot} onClick={() => selectCart(slot)} type="button">
+              <span>Venta {slot + 1}</span>
+              <span aria-hidden="true" className="inline-flex min-w-7 items-center justify-center gap-1 rounded-md bg-current/10 px-1 py-0.5 text-xs font-semibold tabular-nums">
+                {count > 0 ? <><Package className="size-3.5" />{count}</> : <ShoppingCart className="size-3.5" />}
+              </span>
+            </button>;
+          })}
+        </div>
+        <button aria-expanded={mobileCartOpen} aria-controls="pos-cart-details" className="flex min-h-11 w-full shrink-0 items-center gap-3 border-t px-4 text-left xl:hidden" onClick={() => setMobileCartOpen((open) => !open)} type="button">
+          <ShoppingCart aria-hidden="true" className="size-5 shrink-0 text-brand" />
+          <span className="min-w-0 flex-1 truncate text-sm font-bold" aria-live="polite">{money(total)}</span>
+          <span className="flex items-center gap-1 text-xs font-semibold text-brand">{mobileCartOpen ? <><span>Cerrar carrito</span><ChevronDown className="size-4" /></> : <><span>Ver carrito</span><ChevronUp className="size-4" /></>}</span>
         </button>
-        <div className={cn(!mobileCartOpen && "hidden xl:block")}>
+        <div id="pos-cart-details" className={cn("min-h-0 overflow-y-auto overscroll-contain p-4 xl:block xl:p-5", !mobileCartOpen && "hidden")}>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ShoppingCart className="size-5 text-brand" />
-            <h2 className="font-bold">Venta actual</h2>
+            <h2 className="font-bold">Venta {active + 1}</h2>
           </div>
-          <div className="flex items-center gap-1">{cart.length > 0 && (
+          <div className="flex items-center gap-1">{draft.items.length > 0 && (
             <button
               className="min-h-9 rounded-lg px-2 text-xs font-semibold text-red-700 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30"
               onClick={() => setShowClearDialog(true)}
@@ -222,6 +321,13 @@ export function PosForm({
           )}</div>
         </div>
         <div className="mt-4 space-y-3">
+          {unavailable.map((item) => (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm" key={item.id}>
+              <span>{item.name} cambió o ya no está disponible.</span>
+              <button className="font-semibold text-brand" type="button"
+                onClick={() => updateDraft({ items: draft.items.filter((entry) => entry.id !== item.id) })}>Quitar</button>
+            </div>
+          ))}
           {cart.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted">
               Selecciona productos para comenzar.
@@ -239,6 +345,11 @@ export function PosForm({
                     <Trash2 className="size-4 text-red-600" />
                   </button>
                 </div>
+                {features.use_stock && quantity > product.stock_quantity && (
+                  <p className="mt-2 text-xs font-semibold text-red-600" role="alert">
+                    Quedan {formatQuantity(product.stock_quantity, product.sale_unit)}. Ajusta la cantidad.
+                  </p>
+                )}
                 <div className="mt-3 flex items-center justify-between">
                   {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
                     <button
@@ -278,84 +389,71 @@ export function PosForm({
         />
         {features.enable_credits && (
           <div className="mt-5 grid grid-cols-2 rounded-xl bg-background p-1">
-            <button className={`min-h-10 rounded-lg text-sm font-semibold ${saleType === "cash" ? "bg-surface shadow-sm" : "text-muted"}`} onClick={() => setSaleType("cash")} type="button">Contado</button>
-            <button className={`min-h-10 rounded-lg text-sm font-semibold ${saleType === "credit" ? "bg-surface shadow-sm" : "text-muted"}`} onClick={() => setSaleType("credit")} type="button">Crédito</button>
+            <button className={`min-h-10 rounded-lg text-sm font-semibold ${saleType === "cash" ? "bg-surface shadow-sm" : "text-muted"}`} onClick={() => updateDraft({ saleType: "cash" })} type="button">Contado</button>
+            <button className={`min-h-10 rounded-lg text-sm font-semibold ${saleType === "credit" ? "bg-surface shadow-sm" : "text-muted"}`} onClick={() => updateDraft({ saleType: "credit" })} type="button">Crédito</button>
           </div>
         )}
         <input name="sale_type" type="hidden" value={saleType} />
-        {saleType === "credit" && <div className="mt-4 grid gap-3"><label className="grid gap-1.5 text-sm font-semibold">Cliente<select className="h-11 rounded-xl border bg-surface px-3 text-foreground" name="customer_id" onChange={(event) => setSelectedCustomerId(event.target.value)} required value={selectedCustomerId}><option value="">Selecciona</option>{customers.filter((customer) => customer.is_active).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label><label className="grid gap-1.5 text-sm font-semibold">Fecha de vencimiento<input className="h-11 rounded-xl border px-3" min={new Date().toISOString().slice(0, 10)} name="due_date" required type="date" /></label></div>}
-        {saleType === "cash" && <>{features.enable_customers ? <label className="mt-4 grid gap-1.5 text-sm font-semibold">Cliente <span className="font-normal text-muted">(opcional)</span><select className="h-11 rounded-xl border bg-surface px-3 text-foreground" name="customer_id" onChange={(event) => setSelectedCustomerId(event.target.value)} value={selectedCustomerId}><option value="">Venta sin cliente</option>{customers.filter((customer) => customer.is_active).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label> : <input name="customer_id" type="hidden" value="" />}<input name="due_date" type="hidden" value="" /></>}
+        {showCustomer && <label className="mt-4 grid gap-1.5 text-sm font-semibold">
+          Cliente {saleType === "cash" && <span className="font-normal text-muted">(opcional)</span>}
+          <select className="h-11 rounded-xl border bg-surface px-3 text-foreground" name="customer_id"
+            onChange={(event) => updateDraft({ customerId: event.target.value })} required={saleType === "credit"} value={selectedCustomerId}>
+            <option value="">{saleType === "cash" ? "Venta sin cliente" : "Selecciona"}</option>
+            {missingCustomer && <option value={selectedCustomerId} disabled>Cliente ya no disponible</option>}
+            {customers.filter((customer) => customer.is_active).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+          </select>
+        </label>}
+        {saleType === "credit" && <label className="mt-3 grid gap-1.5 text-sm font-semibold">
+          Fecha de vencimiento
+          <input className="h-11 rounded-xl border px-3" min={new Date().toISOString().slice(0, 10)}
+            name="due_date" onChange={(event) => updateDraft({ dueDate: event.target.value })} required type="date" value={draft.dueDate} />
+        </label>}
         {selectedCustomer && selectedCustomer.overdue_count > 0 && <div aria-live="polite" className="mt-4 flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100" role="alert"><AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" /><div><p className="text-sm font-bold">Cliente con cuenta vencida</p><p className="mt-1 text-xs leading-5">{selectedCustomer.name} tiene {selectedCustomer.overdue_count} {selectedCustomer.overdue_count === 1 ? "cuenta vencida" : "cuentas vencidas"} por {formatMoney(selectedCustomer.overdue_balance, currencyConfig.baseCurrency)}. Tenlo presente antes de confirmar la venta.</p></div></div>}
         {saleType === "cash" && <>
-        <label className="mt-5 block text-sm font-semibold">
-          Método de pago
-          <select
-            className="mt-2 h-11 w-full rounded-xl border bg-surface px-3 text-foreground"
-            onChange={(event) =>
-              setPayments((current) => [
-                { ...current[0], payment_method_id: event.target.value },
-                ...current.slice(1),
-              ])
-            }
-            required
-          >
-            <option value="">Selecciona</option>
-            {methods
-              .filter((method) => method.is_active)
-              .map((method) => (
-                <option key={method.id} value={method.id}>
-                  {method.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        {payments.length > 1 && (
-          <input
-            className="mt-2 h-11 w-full rounded-xl border px-3"
-            min="0.01"
-            onChange={(event) =>
-              setPayments((current) =>
-                current.map((payment, index) =>
-                  index === 0
-                    ? { ...payment, amount: Number(event.target.value) }
-                    : payment,
-                ),
-              )
-            }
-            placeholder="Monto del primer método"
-            step="0.01"
-            type="number"
-            value={payments[0].amount || ""}
-          />
-        )}
-        {payments.slice(1).map((payment, offset) => {
-          const index = offset + 1;
+        <div className="mt-5 grid gap-3">
+        {payments.map((payment, index) => {
+          const { isCash, autoAmount, netCents, received } = paymentDetails[index];
+          const difference = (received === undefined ? netCents : toCents(received)) - netCents;
           return (
-            <div className="mt-2 grid grid-cols-[1fr_7rem_auto] gap-2" key={index}>
-              <select
-                className="h-11 rounded-xl border bg-surface px-3 text-foreground"
-                onChange={(event) =>
-                  setPayments((current) =>
-                    current.map((entry, position) =>
-                      position === index
-                        ? { ...entry, payment_method_id: event.target.value }
-                        : entry,
-                    ),
-                  )
-                }
-                required
-                value={payment.payment_method_id}
-              >
-                <option value="">Selecciona</option>
-                {methods.filter((method) => method.is_active && !payments.some((entry, position) => position !== index && entry.payment_method_id === method.id)).map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}
-              </select>
-              <input className="h-11 rounded-xl border px-3" min="0.01" onChange={(event) => setPayments((current) => current.map((entry, position) => position === index ? { ...entry, amount: Number(event.target.value) } : entry))} placeholder="Monto" required step="0.01" type="number" value={payment.amount || ""} />
-              <button aria-label="Quitar pago" className="px-2 text-red-600" onClick={() => setPayments((current) => current.filter((_, position) => position !== index))} type="button"><Trash2 className="size-4" /></button>
+            <div className="grid gap-2" key={index}>
+              <div className="flex items-end gap-2">
+                <label className="grid min-w-0 flex-1 gap-2 text-sm font-semibold">
+                  {index === 0 ? "Método de pago" : `Método de pago ${index + 1}`}
+                  <select className="h-11 min-w-0 rounded-xl border bg-surface px-3 text-foreground"
+                    onChange={(event) => updatePayment(index, { payment_method_id: event.target.value, cash_received: undefined })}
+                    required value={payment.payment_method_id}>
+                    <option value="">Selecciona</option>
+                    {activeMethods.filter((method) => !payments.some((entry, position) => position !== index && entry.payment_method_id === method.id))
+                      .map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}
+                  </select>
+                </label>
+                {index > 0 && <button aria-label={`Quitar pago ${index + 1}`} className="grid size-11 shrink-0 place-items-center text-red-600"
+                  onClick={() => setPayments((current) => current.filter((_, position) => position !== index))} type="button"><Trash2 className="size-4" /></button>}
+              </div>
+              {!autoAmount && payment.payment_method_id && <label className="grid gap-1 text-sm font-semibold">
+                Monto aplicado
+                <input className="h-11 rounded-xl border px-3" min="0.01" max="999999999999.99"
+                  onChange={(event) => updatePayment(index, { amount: Number(event.target.value) })}
+                  required step="0.01" type="number" inputMode="decimal" value={payment.amount || ""} />
+              </label>}
+              {isCash && <div className="grid gap-2 rounded-xl border bg-background p-3">
+                {payments.length > 1 && autoAmount && <p className="text-sm">Por cobrar en efectivo: <strong>{money(netCents / 100)}</strong></p>}
+                <label className="grid gap-1 text-sm font-semibold">
+                  Efectivo recibido ({currencyConfig.baseCurrency})
+                  <input className="h-11 min-w-0 rounded-xl border bg-surface px-3" min="0.01" max="999999999999.99"
+                    onChange={(event) => updatePayment(index, { cash_received: event.target.value })}
+                    placeholder="Pago exacto si se deja vacío" step="0.01" type="number" inputMode="decimal" value={payment.cash_received ?? ""} />
+                </label>
+                <p aria-live="polite" className={cn("text-sm font-bold", difference < 0 ? "text-red-600" : "text-brand-strong")}>
+                  {difference < 0 ? `Faltan ${money(-difference / 100)}` : `Vuelto: ${money(difference / 100)}`}
+                </p>
+              </div>}
             </div>
           );
         })}
-        {payments.length < Math.min(5, methods.filter((method) => method.is_active).length) && (
-          <button className="mt-2 text-sm font-semibold text-brand" onClick={() => setPayments((current) => [...current.map((payment, index) => index === 0 && current.length === 1 ? { ...payment, amount: total } : payment), { payment_method_id: "", amount: 0 }])} type="button">
+        </div>
+        {payments.length < Math.min(5, activeMethods.length) && (
+          <button className="mt-2 text-sm font-semibold text-brand" onClick={() => setPayments((current) => [...current.map((payment, index) => index === 0 && current.length === 1 ? { ...payment, amount: total } : payment), emptyPayment])} type="button">
             + Combinar otro método
           </button>
         )}
@@ -363,12 +461,14 @@ export function PosForm({
           name="payments"
           type="hidden"
           value={JSON.stringify(
-            payments.map((payment) => ({
-              ...payment,
-              amount: payments.length === 1 ? total : payment.amount,
+            payments.map((payment, index) => ({
+              payment_method_id: payment.payment_method_id,
+              amount: paymentDetails[index].netCents / 100,
+              cash_received: paymentDetails[index].received,
             })),
           )}
         />
+        <input name="currency_code" type="hidden" value={currencyConfig.baseCurrency} />
         </>}
         {features.allow_discounts ? (
           <label className="mt-4 block text-sm font-semibold">
@@ -378,7 +478,7 @@ export function PosForm({
               max={subtotal}
               min="0"
               name="discount"
-              onChange={(event) => setDiscount(Number(event.target.value))}
+              onChange={(event) => updateDraft({ discount: Number(event.target.value) })}
               step="0.01"
               type="number"
               value={discount}
@@ -394,6 +494,8 @@ export function PosForm({
               className="mt-2 min-h-20 w-full rounded-xl border p-3"
               maxLength={500}
               name="note"
+              onChange={(event) => updateDraft({ note: event.target.value })}
+              value={draft.note}
             />
           </label>
         ) : (
@@ -409,17 +511,17 @@ export function PosForm({
             <span>{formatMoney(total, currencyConfig.baseCurrency)}</span>
           </div>
           <CurrencyEquivalents amount={total} className="justify-end text-right" config={currencyConfig} />
-          {payments.length > 1 && (
+          {saleType === "cash" && payments.length > 1 && (
             <div className="flex justify-between text-xs">
               <span>Por asignar</span>
-              <span className={Math.abs(total - paymentTotal) < 0.005 ? "text-brand" : "text-red-600"}>
-                {formatMoney(total - paymentTotal, currencyConfig.baseCurrency)}
+              <span className={unassignedCents === 0 ? "text-brand" : "text-red-600"}>
+                {money(unassignedCents / 100)}
               </span>
             </div>
           )}
         </div>
-        {state.error && (
-          <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">
+        {state.error && state.slot === active && (
+          <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">
             {state.error}
           </p>
         )}
@@ -428,11 +530,9 @@ export function PosForm({
           disabled={
             pending ||
             cart.length === 0 ||
+            unavailable.length > 0 || exceedsStock || missingCustomer ||
             discount > subtotal ||
-            (saleType === "cash" && !payments[0]?.payment_method_id) ||
-            (saleType === "cash" && payments.some((payment) => !payment.payment_method_id)) ||
-            (saleType === "cash" && payments.length > 1 &&
-              Math.abs(total - paymentTotal) >= 0.005)
+            (saleType === "cash" && (invalidPayments || unassignedCents !== 0))
           }
           type="submit"
         >
@@ -444,20 +544,19 @@ export function PosForm({
       {showClearDialog && (
         <div aria-labelledby="clear-cart-title" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog">
           <div className="w-full max-w-sm rounded-3xl border bg-surface p-6 shadow-2xl">
-            <h3 className="text-lg font-bold" id="clear-cart-title">¿Limpiar el carrito?</h3>
-            <p className="mt-2 text-sm leading-6 text-muted">Se eliminarán todos los productos, el descuento y los métodos de pago de esta venta.</p>
+            <h3 className="text-lg font-bold" id="clear-cart-title">¿Vaciar Venta {active + 1}?</h3>
+            <p className="mt-2 text-sm leading-6 text-muted">Se eliminarán los productos y los datos de esta venta.</p>
             <div className="mt-6 grid grid-cols-2 gap-3">
               <button className="min-h-11 rounded-xl border bg-surface text-sm font-semibold" onClick={() => setShowClearDialog(false)} type="button">Cancelar</button>
               <button className="min-h-11 rounded-xl bg-red-700 text-sm font-semibold text-white hover:bg-red-800" onClick={() => {
-                setCart([]);
-                setDiscount(0);
-                setPayments([{ payment_method_id: "", amount: 0 }]);
+                store.clear(active);
                 setShowClearDialog(false);
               }} type="button">Limpiar carrito</button>
             </div>
           </div>
         </div>
       )}
+      </fieldset>
     </form>
   );
 }

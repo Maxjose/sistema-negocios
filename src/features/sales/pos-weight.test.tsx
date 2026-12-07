@@ -1,14 +1,15 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PosForm } from "./pos-form";
 import type { Product } from "@/features/catalog/types";
 
 vi.mock("./actions", () => ({ confirmSale: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("./barcode-sound", () => ({ playBarcodeSuccessSound: vi.fn(), prepareBarcodeSuccessSound: vi.fn() }));
 Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
-const product: Product = { id: "00000000-0000-4000-8000-000000000001", name: "Queso", sale_unit: "weight", cost_price: 6, sale_price: 10, stock_quantity: 2000, low_stock_threshold: 500, is_active: true, sku: null, description: null, image_path: null, category_id: null, categories: null, created_at: "2026-10-08" };
+const product: Product = { id: "00000000-0000-4000-8000-000000000001", name: "Queso", pricing_mode: "fixed", markup_percent: null, sale_unit: "weight", cost_price: 6, sale_price: 10, stock_quantity: 2000, low_stock_threshold: 500, is_active: true, sku: null, description: null, image_path: null, category_id: null, categories: null, created_at: "2026-10-08" };
 const props = { products: [product], methods: [], customers: [], currencyConfig: { baseCurrency: "USD", enabled: false, currencies: [] }, features: { use_stock: true, allow_discounts: true, allow_sale_notes: true, enable_customers: false, enable_credits: false, enable_stock_adjustments: false, enable_multicurrency: false, enable_barcode_scanner: false } };
-afterEach(cleanup);
+afterEach(() => { cleanup(); sessionStorage.clear(); });
 
 describe("weighted cart", () => {
   it("adds and edits grams without treating them as unit counts", () => {
@@ -39,4 +40,95 @@ describe("weighted cart", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: "Peso" }), { target: { value: "3000" } });
     expect((screen.getByRole("button", { name: "Agregar" }) as HTMLButtonElement).disabled).toBe(false);
   });
+});
+
+it("applies only the remaining balance in cash and previews change for a mixed payment", () => {
+  const { container } = render(<PosForm {...props} products={[{ ...product, sale_price: 12 }]} methods={[
+    { id: "cash", name: "Efectivo", is_cash: true, is_active: true, display_order: 0 },
+    { id: "transfer", name: "Transferencia", is_cash: false, is_active: true, display_order: 1 },
+  ]} />);
+  fireEvent.click(screen.getByRole("button", { name: /Queso.*disponibles/ }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Peso" }), { target: { value: "1000" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Agregar" }));
+  fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "transfer" } });
+  expect(screen.queryByLabelText(/Efectivo recibido/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Combinar otro método/ }));
+  fireEvent.change(screen.getByLabelText("Monto aplicado"), { target: { value: "5" } });
+  fireEvent.change(screen.getByLabelText("Método de pago 2"), { target: { value: "cash" } });
+  const received = screen.getByLabelText(/Efectivo recibido/);
+  fireEvent.change(received, { target: { value: "6" } });
+  expect(screen.getByText(/Faltan/)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(true);
+  fireEvent.change(received, { target: { value: "10" } });
+  expect(screen.getByText(/Vuelto:.*3,00/)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(false);
+  expect(JSON.parse(container.querySelector<HTMLInputElement>('input[name="payments"]')!.value)).toEqual([
+    { payment_method_id: "transfer", amount: 5 },
+    { payment_method_id: "cash", amount: 7, cash_received: 10 },
+  ]);
+});
+
+const unit = { ...product, name: "Café", sale_unit: "unit" as const };
+const cartProps = {
+  ...props,
+  products: [unit],
+  methods: [{ id: "cash", name: "Efectivo", is_cash: true, is_active: true, display_order: 0 }],
+};
+const selectSale = (number: number) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Venta ${number} `) }));
+const addCoffee = () => fireEvent.click(screen.getByRole("button", { name: /Café.*disponibles/ }));
+
+it("restores both drafts after remount and isolates them by business and user", () => {
+  const first = render(<PosForm {...cartProps} draftScope="store-a:user-a" />);
+  addCoffee();
+  fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Pedido grande" } });
+  fireEvent.change(screen.getByLabelText("Descuento"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "cash" } });
+  fireEvent.change(screen.getByLabelText(/Efectivo recibido/), { target: { value: "20" } });
+  selectSale(2);
+  addCoffee();
+  expect((screen.getByLabelText("Nota") as HTMLTextAreaElement).value).toBe("");
+  first.unmount();
+
+  const restored = render(<PosForm {...cartProps} draftScope="store-a:user-a" />);
+  expect(screen.getByRole("button", { name: /^Venta 2 / }).getAttribute("aria-pressed")).toBe("true");
+  selectSale(1);
+  expect((screen.getByLabelText("Nota") as HTMLTextAreaElement).value).toBe("Pedido grande");
+  expect((screen.getByLabelText("Descuento") as HTMLInputElement).value).toBe("2");
+  expect((screen.getByLabelText(/Efectivo recibido/) as HTMLInputElement).value).toBe("20");
+  expect(screen.getByText(/Vuelto:.*12,00/)).toBeTruthy();
+  restored.unmount();
+
+  render(<PosForm {...cartProps} draftScope="store-a:user-b" />);
+  expect(screen.getAllByRole("button", { name: /^Venta [12] Vacía$/ })).toHaveLength(2);
+});
+
+it("keeps both drafts on a checkout error and clears only the confirmed draft", async () => {
+  const confirm = vi.fn()
+    .mockResolvedValueOnce({ error: "Error de prueba" })
+    .mockResolvedValueOnce({ saleId: "demo" });
+  render(<PosForm {...cartProps} demo confirmAction={confirm} />);
+  addCoffee();
+  fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Conservar" } });
+  selectSale(2);
+  addCoffee();
+  fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "cash" } });
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar venta" }));
+  await screen.findByText("Error de prueba");
+  expect(screen.getByRole("button", { name: "Venta 2 1 producto" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar venta" }));
+  await screen.findByRole("button", { name: "Continuar venta 1" });
+  expect(screen.getByRole("button", { name: "Venta 2 Vacía" })).toBeTruthy();
+  expect((screen.getByLabelText("Nota") as HTMLTextAreaElement).value).toBe("Conservar");
+  expect(confirm.mock.calls[1][1].get("cart_slot")).toBe("1");
+});
+
+it("marks an item when stock falls while a draft is open", async () => {
+  const { rerender } = render(<PosForm {...cartProps} />);
+  addCoffee();
+  selectSale(2);
+  rerender(<PosForm {...cartProps} products={[{ ...unit, stock_quantity: 0 }]} />);
+  selectSale(1);
+  await waitFor(() => expect(screen.getByText(/Quedan 0.*Ajusta la cantidad/)).toBeTruthy());
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(true);
 });

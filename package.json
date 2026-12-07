@@ -21,6 +21,9 @@
     "test:maintenance": "node --env-file=.env scripts/verify-maintenance-mode.mjs",
     "test:receivables": "node --env-file=.env scripts/verify-receivables-and-adjustments.mjs",
     "test:currency": "node --env-file=.env scripts/verify-multicurrency.mjs",
+    "test:pricing": "node scripts/verify-product-pricing-local.mjs",
+    "test:notices": "node scripts/verify-notices-local.mjs",
+    "test:team": "node scripts/verify-team-local.mjs",
     "pwa:icons": "node scripts/generate-pwa-icons.mjs",
     "test:watch": "vitest",
     "admin:create": "node --env-file=.env scripts/create-super-admin.mjs",
@@ -41,6 +44,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
     "@tailwindcss/postcss": "^4",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^7.0.0",

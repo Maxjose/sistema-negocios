@@ -57,6 +57,13 @@ self.addEventListener("fetch", (event) => {
   }
 
   const url = new URL(request.url);
+  // Next.js development bundles can change without changing their URL.
+  if (url.origin === self.location.origin &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+      url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(fetch(request, { cache: "no-store" }));
+    return;
+  }
   const isStaticAsset =
     url.origin === self.location.origin &&
     (url.pathname.startsWith("/_next/static/") ||

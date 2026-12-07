@@ -11,9 +11,17 @@ import { getReceiptBusiness, getSale } from "@/features/sales/data";
 import { PrintReceiptButton } from "@/features/sales/print-receipt-button";
 import { formatMoney } from "@/lib/money";
 import { formatCurrencyAmount, roundConverted } from "@/features/currency/conversion";
+import { requireBusinessMember } from "@/lib/auth/session";
+import { parseCartSlot } from "@/features/sales/cart-drafts";
 
-export default async function SaleDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SaleDetailPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ continuar?: string }>;
+}) {
+  const profile = await requireBusinessMember();
+  const isOwner = profile.role === "owner";
   const { id } = await params;
+  const resume = parseCartSlot((await searchParams).continuar);
   const [sale, business] = await Promise.all([getSale(id), getReceiptBusiness()]);
   if (!sale) notFound();
 
@@ -24,6 +32,11 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
     timeZone: business.timezone,
   }).format(new Date(sale.sold_at));
   const money = (amount: number) => formatMoney(amount, business.currency_code);
+  const cashPayments = (sale.sale_payments ?? []).flatMap((payment) =>
+    payment.cash_received != null && payment.change_given != null && payment.cash_currency
+      ? [{ id: payment.id, method: payment.payment_method_name, received: Number(payment.cash_received), change: Number(payment.change_given), currency: payment.cash_currency }]
+      : [],
+  );
   const equivalents = (sale.sale_exchange_rates ?? []).map((rate) => ({
     currency: rate.quote_currency,
     amount: roundConverted(Number(sale.total), Number(rate.rate), Number(rate.rounding_increment)),
@@ -48,6 +61,7 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
         saleNumber: sale.sale_number,
         total: Number(sale.total),
         equivalents: equivalents.map(({ currency, amount }) => ({ currency, amount })),
+        cashPayments,
       })
     : null;
 
@@ -60,6 +74,11 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
         <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
           <div><p className="text-sm text-muted">Detalle de venta</p><h2 className="text-2xl font-bold">{saleNumber}</h2></div>
           <div className="flex flex-wrap items-center gap-2">
+            {resume !== undefined && (
+              <Link className="inline-flex min-h-10 items-center rounded-xl bg-brand px-4 text-sm font-semibold text-white" href={`/sales/new?carrito=${resume + 1}`}>
+                Continuar venta {resume + 1}
+              </Link>
+            )}
             {whatsappUrl && (
               <a className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#25D366]/15 px-4 text-sm font-semibold text-[#128C4A] transition hover:bg-[#25D366]/25 dark:text-[#5ee58d]" href={whatsappUrl} rel="noreferrer" target="_blank">
                 <MessageCircle className="size-4" /> Enviar por WhatsApp
@@ -96,6 +115,7 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
 
         <div className="grid gap-4 border-b p-6 sm:grid-cols-2">
           <div><p className="text-xs font-semibold uppercase text-muted">Cliente</p><p className="mt-1 font-semibold">{sale.customer_name ?? "Cliente general"}</p></div>
+          <div><p className="text-xs font-semibold uppercase text-muted">Realizada por</p><p className="mt-1 font-semibold">{sale.seller_name}</p></div>
           <div className="sm:text-right"><p className="text-xs font-semibold uppercase text-muted">Estado</p><p className="mt-1 font-semibold">{sale.status === "completed" ? "Pagada" : "Anulada"}</p></div>
         </div>
 
@@ -129,17 +149,24 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
             <div><p className="text-xs font-semibold uppercase text-muted">Método de pago</p><p className="mt-1 font-semibold">{sale.payment_method_name}</p></div>
             {sale.sale_payments && sale.sale_payments.length > 1 && <div>{sale.sale_payments.map((payment) => <div className="flex justify-between gap-3 text-sm" key={payment.id}><span>{payment.payment_method_name}</span><strong>{money(Number(payment.amount))}</strong></div>)}</div>}
           </div>
+          {cashPayments.map((payment) => (
+            <dl className="mt-3 grid gap-2 rounded-xl border p-4 text-sm" key={payment.id}>
+              {cashPayments.length > 1 && <div className="font-semibold"><dt className="sr-only">Método</dt><dd>{payment.method}</dd></div>}
+              <div className="flex justify-between gap-3"><dt>Efectivo recibido</dt><dd>{formatMoney(payment.received, payment.currency)}</dd></div>
+              <div className="flex justify-between gap-3 font-semibold"><dt>Vuelto</dt><dd>{formatMoney(payment.change, payment.currency)}</dd></div>
+            </dl>
+          ))}
           {sale.note && <div className="mt-5"><p className="text-xs font-semibold uppercase text-muted">Nota</p><p className="mt-1 text-sm">{sale.note}</p></div>}
           <p className="receipt-thanks mt-8 text-center text-sm text-muted">Gracias por su compra.</p>
         </div>
       </article>
 
-      <section className="mt-5 grid gap-3 rounded-2xl border bg-surface p-5 print:hidden sm:grid-cols-2">
+      {isOwner && <section className="mt-5 grid gap-3 rounded-2xl border bg-surface p-5 print:hidden sm:grid-cols-2">
         <div><p className="text-xs text-muted">Costo total</p><p className="font-semibold">{money(Number(sale.total_cost))}</p></div>
         <div><p className="text-xs text-muted">Ganancia bruta</p><p className="font-semibold">{money(Number(sale.gross_profit))}</p></div>
-      </section>
+      </section>}
 
-      {sale.status === "completed" ? (
+      {isOwner && sale.status === "completed" ? (
         <section className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-5 print:hidden">
           <h3 className="font-bold text-red-800">Anular venta</h3>
           <p className="mt-1 text-sm text-red-700">La operación quedará registrada y, cuando corresponda, restaurará existencias.</p>
@@ -148,9 +175,9 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
             <ConfirmSubmitButton className="bg-red-700 text-white" confirmMessage="¿Anular esta venta? Esta acción quedará registrada." pendingLabel="Anulando...">Anular venta</ConfirmSubmitButton>
           </form>
         </section>
-      ) : (
+      ) : sale.status === "voided" ? (
         <section className="mt-6 rounded-2xl bg-red-50 p-5 text-sm text-red-800 print:hidden"><strong>Motivo:</strong> {sale.void_reason}</section>
-      )}
+      ) : null}
     </div>
   );
 }

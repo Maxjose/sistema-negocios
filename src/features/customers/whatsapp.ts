@@ -1,4 +1,5 @@
 import { formatQuantity, type SaleUnit } from "@/features/catalog/measurement";
+import { formatMoney } from "@/lib/money";
 
 export function debtWhatsappUrl(input: {
   balance: number;
@@ -28,6 +29,7 @@ export function invoiceWhatsappUrl(input: {
   saleNumber: number;
   total: number;
   equivalents?: Array<{ currency: string; amount: number }>;
+  cashPayments?: Array<{ method: string; received: number; change: number; currency: string }>;
 }) {
   const phone = input.phone.replace(/\D/g, "");
   const money = (amount: number) =>
@@ -52,6 +54,9 @@ export function invoiceWhatsappUrl(input: {
     `*Total: ${money(input.total)}*`,
     ...equivalents,
     `Método de pago: ${input.paymentMethod}`,
+    ...(input.cashPayments ?? []).map((payment) =>
+      `${payment.method}: recibido ${formatMoney(payment.received, payment.currency)} · vuelto ${formatMoney(payment.change, payment.currency)}`,
+    ),
     "",
     "Gracias por su compra.",
   ].join("\n");

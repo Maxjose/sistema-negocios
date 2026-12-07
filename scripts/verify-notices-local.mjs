@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import { PGlite } from "@electric-sql/pglite";
+
+const db = new PGlite();
+const rows = async (sql, params = []) => (await db.query(sql, params)).rows;
+const scalar = async (sql, params = []) => Object.values((await rows(sql, params))[0])[0];
+const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
+const admin=id(1),owner=id(2),business=id(3),other=id(4),otherOwner=id(5),newBusiness=id(6),newOwner=id(7),coOwner=id(8);
+const asUser = async user => { await db.exec("reset role"); await rows("select set_config('request.jwt.claim.sub',$1,false)",[user]); await db.exec("set role authenticated"); };
+const save = async (title, audience="all", targets=[], publish=true, notice=null, revision=null, priority="info") => scalar("select public.save_business_notice($1,$2,$3,$4,$5,$6,$7,$8,null)",[notice,revision,title,"Message",priority,audience,targets,publish]);
+const inbox = () => scalar("select public.list_business_notices(100,0)");
+
+try {
+  await db.exec(`create role authenticated; create role anon; create role service_role bypassrls;
+    create schema auth; create schema storage;
+    create table auth.users(id uuid primary key); create table auth.sessions(id uuid primary key,user_id uuid);
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+    create table storage.objects(id uuid primary key,bucket_id text,name text);
+    create function storage.foldername(text) returns text[] language sql immutable as $$ select string_to_array($1,'/') $$;`);
+  let previousFingerprint;
+  for (const file of (await readdir("supabase/migrations")).filter(x=>x.endsWith(".sql")).sort()) {
+    if(file.includes("business_notices")) previousFingerprint=await scalar("select public.backup_schema_fingerprint()");
+    if(file.includes("business_team_permissions")) assert.equal(await scalar("select public.backup_schema_fingerprint()"),previousFingerprint);
+    await db.exec((await readFile(`supabase/migrations/${file}`,"utf8")).replace("create extension if not exists pgcrypto;",""));
+  }
+  const currentFingerprint=await scalar("select public.backup_schema_fingerprint()");
+  await rows("insert into auth.users(id) values($1),($2),($3),($4),($5)",[admin,owner,otherOwner,newOwner,coOwner]);
+  await rows("insert into public.businesses(id,name,plan_tier,plan_expires_at) values($1,'One','unlimited',null),($2,'Two','unlimited',null)",[business,other]);
+  await rows("insert into public.profiles(id,business_id,full_name,role,must_change_password) values($1,null,'Admin','super_admin',false),($2,$3,'Owner','owner',false),($4,$5,'Other','owner',false),($6,$3,'Co-owner','owner',false)",[admin,owner,business,otherOwner,other,coOwner]);
+  await db.exec("grant usage on schema public to authenticated; grant select on public.profiles,public.businesses,public.platform_settings to authenticated;");
+  await asUser(admin);
+  const all=await save("All","all",[],true,null,null,"urgent");
+  const targeted=await save("Targeted","selected",[business],true,null,null,"important");
+  const draft=await save("Draft","all",[],false);
+  await assert.rejects(save("Invalid","selected",[id(999)]),/INVALID_RECIPIENTS/);
+  await assert.rejects(save("Invalid","selected",[]),/INVALID_RECIPIENTS/);
+  await assert.rejects(save("Invalid","all",[business]),/INVALID_RECIPIENTS/);
+  await asUser(owner);
+  assert.equal((await inbox()).total,2);
+  assert.equal((await inbox()).unread_count,2);
+  assert.equal((await inbox()).urgent.id,all);
+  assert.equal((await inbox()).important.id,targeted);
+  assert.equal((await rows("select id from public.business_notices where id=$1",[draft])).length,0);
+  await assert.rejects(save("Unauthorized"),/UNAUTHORIZED/);
+  await assert.rejects(rows("insert into public.business_notices(title,message,priority,audience) values('Hack','Message','info','all')"),/permission denied/);
+  await assert.rejects(rows("insert into public.notice_receipts(notice_id,business_id,revision) values($1,$2,1)",[all,business]),/permission denied/);
+  await assert.rejects(rows("select public.confirm_business_notice($1,1)",[draft]),/NOTICE_NOT_AVAILABLE/);
+  await rows("select public.confirm_business_notice($1,1)",[all]);
+  const confirmed=(await inbox()).items.find(x=>x.id===all).confirmed_at;
+  await rows("select public.confirm_business_notice($1,1)",[all]);
+  assert.equal((await inbox()).items.find(x=>x.id===all).confirmed_at,confirmed);
+  assert.equal((await inbox()).unread_count,1);
+  await asUser(coOwner);
+  assert.equal((await inbox()).unread_count,1); // one confirmation per business
+  await asUser(otherOwner);
+  assert.equal((await inbox()).total,1);
+  assert.equal((await inbox()).unread_count,1);
+  assert.equal((await rows("select * from public.notice_receipts")).length,0);
+  assert.equal((await rows("select * from public.notice_recipients")).length,0);
+  await assert.rejects(rows("select public.confirm_business_notice($1,1)",[targeted]),/NOTICE_NOT_AVAILABLE/);
+  await db.exec("reset role");
+  await rows("insert into public.businesses(id,name,plan_tier,plan_expires_at) values($1,'New','unlimited',null)",[newBusiness]);
+  await rows("insert into public.profiles(id,business_id,full_name,role,must_change_password) values($1,$2,'New','owner',false)",[newOwner,newBusiness]);
+  await asUser(newOwner);
+  assert.equal((await inbox()).total,1); // live all-business audience includes new businesses
+  await asUser(admin);
+  await save("All corrected","all",[],true,all,1,"urgent");
+  await assert.rejects(save("Stale","all",[],true,all,1),/NOTICE_CHANGED/);
+  await asUser(owner);
+  assert.equal((await inbox()).unread_count,2);
+  await assert.rejects(rows("select public.confirm_business_notice($1,1)",[all]),/NOTICE_CHANGED/);
+  await rows("select public.confirm_business_notice($1,2)",[all]);
+  assert.equal((await rows("select * from public.notice_receipts")).length,2);
+  await asUser(admin);
+  await save("Published draft","all",[],true,draft,1);
+  await rows("select public.withdraw_business_notice($1,1)",[targeted]);
+  await asUser(owner);
+  assert.equal((await inbox()).items.some(x=>x.id===targeted),false);
+  await assert.rejects(rows("select public.confirm_business_notice($1,1)",[targeted]),/NOTICE_NOT_AVAILABLE/);
+  await db.exec("reset role");
+  await rows("update public.business_notices set expires_at=now()-interval '1 day' where id=$1",[draft]);
+  await asUser(owner);
+  assert.equal((await inbox()).unread_count,0);
+  assert.equal((await inbox()).items.some(x=>x.id===draft),true); // expired notices remain in history
+  await assert.rejects(rows("select public.confirm_business_notice($1,2)",[draft]),/NOTICE_NOT_AVAILABLE/);
+  await db.exec("reset role");
+  await rows("update public.profiles set status='inactive' where id=$1",[owner]);
+  await asUser(owner);
+  assert.equal((await inbox()).total,0);
+  await assert.rejects(rows("select public.confirm_business_notice($1,2)",[all]),/UNAUTHORIZED/);
+  await db.exec("reset role");
+  await rows("select set_config('request.jwt.claim.sub','',false)");
+  await db.exec("set role anon");
+  await assert.rejects(inbox(),/permission denied/);
+  await db.exec("reset role");
+  assert.equal(await scalar("select public.backup_schema_fingerprint()"),currentFingerprint);
+  console.log("Notices: audience, drafts, publication, expiry, revisions, acknowledgements, tenant isolation, permissions and backup compatibility passed.");
+} finally { await db.close(); }

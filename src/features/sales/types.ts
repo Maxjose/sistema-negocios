@@ -1,4 +1,6 @@
 export type Sale = {
+  created_by: string;
+  seller_name: string;
   id: string;
   sale_number: number;
   sold_at: string;
@@ -33,6 +35,9 @@ export type SalePayment = {
   id: string;
   payment_method_name: string;
   amount: number;
+  cash_received: number | null;
+  change_given: number | null;
+  cash_currency: string | null;
 };
 
 export type SaleItem = {

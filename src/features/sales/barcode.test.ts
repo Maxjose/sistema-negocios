@@ -9,6 +9,8 @@ const product = {
   sku: "  abc-001 ",
   description: null,
   image_path: null,
+  pricing_mode: "fixed",
+  markup_percent: null,
   cost_price: 1,
   sale_price: 2,
   stock_quantity: 5,

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getPublicEnv } from "@/lib/env";
 import { BackupError, backupCounts, decodeBackup, detectImageType, encodeBackup, referencedAssets, sha256 } from "./format";
 import { BACKUP_BUCKET, MAX_ARCHIVE_BYTES, type BackupContent, type BackupPreview, type BackupRecord, type DatabaseSnapshot } from "./types";
+import { upgradeTeamSnapshot } from "./team-upgrade";
 
 type StoredBackup = BackupRecord & { storage_path: string; sha256: string | null; created_by: string; restore_token: string | null };
 function projectIdentity() { return new URL(getPublicEnv().NEXT_PUBLIC_SUPABASE_URL).origin; }
@@ -60,20 +61,38 @@ async function newRecord(actorId: string, businessId: string | null, kind: Backu
   check(error);
   return record;
 }
-async function markFailure(id: string) {
-  await createAdminClient().from("business_backups").update({ status: "failed", error_message: "No se pudo completar o validar el respaldo." }).eq("id", id);
+async function discardBackup(id: string, status: "creating" | "failed" = "creating") {
+  try {
+    const admin = createAdminClient();
+    // Claim only unfinished attempts so cleanup cannot race a successful validation.
+    const { data, error } = await admin.from("business_backups")
+      .update({ status: "failed", error_message: "No se pudo completar o validar el respaldo." })
+      .eq("id", id).eq("status", status).select("storage_path").maybeSingle();
+    check(error);
+    if (!data) return;
+
+    const removed = await admin.storage.from(BACKUP_BUCKET).remove([data.storage_path]);
+    check(removed.error);
+    const deleted = await admin.from("business_backups").delete().eq("id", id).eq("status", "failed");
+    check(deleted.error);
+  } catch {
+    // Keep the attempt hidden for a later cleanup, and preserve the original error.
+    console.error("Backup cleanup failed", { id });
+  }
 }
 async function saveContent(actorId: string, businessId: string | null, kind: BackupRecord["kind"], content: BackupContent, token?: string) {
+  const archive = encodeBackup(content);
   const record = await newRecord(actorId, businessId, kind, token);
   try {
-    const archive = encodeBackup(content);
     const admin = createAdminClient();
     const { error: uploadError } = await admin.storage.from(BACKUP_BUCKET).upload(record.storage_path, archive, { contentType: "application/gzip", upsert: false });
     check(uploadError);
-    const { error } = await admin.from("business_backups").update({ status: "ready", size_bytes: archive.length, sha256: sha256(archive), schema_fingerprint: content.snapshot.schema, captured_at: content.snapshot.captured_at, counts: backupCounts(content.snapshot.data) }).eq("id", record.id);
+    const { data, error } = await admin.from("business_backups").update({ status: "ready", size_bytes: archive.length, sha256: sha256(archive), schema_fingerprint: content.snapshot.schema, captured_at: content.snapshot.captured_at, counts: backupCounts(content.snapshot.data) })
+      .eq("id", record.id).eq("status", "creating").select("id").maybeSingle();
     check(error);
+    if (!data) throw new BackupError("No se pudo finalizar el respaldo.");
     return record.id;
-  } catch (error) { await markFailure(record.id); throw error; }
+  } catch (error) { await discardBackup(record.id); throw error; }
 }
 async function loadRecord(id: string): Promise<StoredBackup> {
   const { data, error } = await createAdminClient().from("business_backups").select("*").eq("id", id).maybeSingle();
@@ -91,9 +110,10 @@ async function readContent(record: StoredBackup) {
 }
 async function validateCompatibility(content: BackupContent) {
   const admin = createAdminClient();
-  const { data: fingerprint, error } = await admin.rpc("backup_schema_fingerprint");
+  const { data: schemas, error } = await admin.rpc("backup_team_schema_versions");
   check(error);
-  if (fingerprint !== content.snapshot.schema) throw new BackupError("La estructura de la base de datos cambió. Este respaldo requiere una adaptación antes de restaurarlo.");
+  if (!schemas?.current) throw new BackupError("No se pudo validar la estructura del respaldo.");
+  content.snapshot = upgradeTeamSnapshot(content.snapshot, schemas);
   for (let offset = 0; offset < content.snapshot.data.profiles.length; offset += 100) {
     const rows = content.snapshot.data.profiles.slice(offset, offset + 100);
     const { data, error: profileError } = await admin.from("profiles").select("id, role, business_id").in("id", rows.map((item) => String(item.id)));
@@ -101,7 +121,7 @@ async function validateCompatibility(content: BackupContent) {
     const profiles = new Map((data ?? []).map((item) => [item.id, item]));
     for (const item of rows) {
       const current = profiles.get(String(item.id));
-      if (!current || current.role !== item.role || item.role === "owner" && current.business_id !== item.business_id) throw new BackupError("Un usuario del respaldo fue eliminado, reasignado o cambió de rol. Debes resolverlo antes de restaurar.");
+      if (!current || current.role !== item.role || item.role !== "super_admin" && current.business_id !== item.business_id) throw new BackupError("Un usuario del respaldo fue eliminado, reasignado o cambió de rol. Debes resolverlo antes de restaurar.");
     }
   }
 }
@@ -113,8 +133,15 @@ function preview(record: StoredBackup, content: BackupContent): BackupPreview {
 }
 export async function listBackups(businessId: string | null, page: number) {
   const admin = createAdminClient();
-  await admin.from("business_backups").update({ status: "failed", error_message: "La operación no terminó. Crea o importa una nueva copia." }).eq("status", "creating").lt("created_at", new Date(Date.now() - 20 * 60 * 1000).toISOString());
-  let query = admin.from("business_backups").select("id, business_id, scope, kind, status, label, created_at, captured_at, size_bytes, counts, error_message", { count: "exact" }).order("created_at", { ascending: false }).order("id").range((page - 1) * 10, page * 10 - 1);
+  // Allow signed upload URLs to expire before reclaiming abandoned imports.
+  const cutoff = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+  let abandoned = admin.from("business_backups").select("id, status")
+    .or(`status.eq.failed,and(status.eq.creating,created_at.lt.${cutoff})`).order("created_at").limit(5);
+  abandoned = businessId ? abandoned.eq("business_id", businessId) : abandoned.is("business_id", null);
+  const { data: unfinished } = await abandoned;
+  await Promise.all((unfinished ?? []).map(({ id, status }) => discardBackup(id, status === "failed" ? "failed" : "creating")));
+
+  let query = admin.from("business_backups").select("id, business_id, scope, kind, status, label, created_at, captured_at, size_bytes, counts, error_message", { count: "exact" }).eq("status", "ready").order("created_at", { ascending: false }).order("id").range((page - 1) * 10, page * 10 - 1);
   query = businessId ? query.eq("business_id", businessId) : query.is("business_id", null);
   const { data, error, count } = await query;
   check(error);
@@ -132,10 +159,19 @@ export async function prepareImport(actorId: string, businessId: string | null) 
   // Check the business exists and validate admin permissions in the SQL engine.
   if (businessId) { const { data } = await createAdminClient().from("businesses").select("id").eq("id", businessId).maybeSingle(); if (!data) throw new BackupError("Negocio no encontrado."); }
   const record = await newRecord(actorId, businessId, "imported");
-  const { data, error } = await createAdminClient().storage.from(BACKUP_BUCKET).createSignedUploadUrl(record.storage_path);
-  check(error);
-  if (!data) throw new BackupError("No se pudo preparar la importación.");
-  return { id: record.id, path: record.storage_path, token: data.token };
+  try {
+    const { data, error } = await createAdminClient().storage.from(BACKUP_BUCKET).createSignedUploadUrl(record.storage_path);
+    check(error);
+    if (!data) throw new BackupError("No se pudo preparar la importación.");
+    return { id: record.id, path: record.storage_path, token: data.token };
+  } catch (error) { await discardBackup(record.id); throw error; }
+}
+export async function cancelImport(actorId: string, id: string) {
+  const record = await loadRecord(id);
+  if (record.created_by !== actorId || record.kind !== "imported" || record.status !== "creating") {
+    throw new BackupError("La importación no está disponible.");
+  }
+  await discardBackup(id);
 }
 export async function completeImport(actorId: string, id: string) {
   const record = await loadRecord(id);
@@ -143,11 +179,13 @@ export async function completeImport(actorId: string, id: string) {
   try {
     const { buffer, content } = await readContent(record);
     await validateCompatibility(content);
-    const { error } = await createAdminClient().from("business_backups").update({ status: "ready", size_bytes: buffer.length, sha256: sha256(buffer), schema_fingerprint: content.snapshot.schema, captured_at: content.snapshot.captured_at, counts: backupCounts(content.snapshot.data) }).eq("id", id).eq("status", "creating");
+    const { data, error } = await createAdminClient().from("business_backups").update({ status: "ready", size_bytes: buffer.length, sha256: sha256(buffer), schema_fingerprint: content.snapshot.schema, captured_at: content.snapshot.captured_at, counts: backupCounts(content.snapshot.data) })
+      .eq("id", id).eq("status", "creating").select("id").maybeSingle();
     check(error);
+    if (!data) throw new BackupError("La importación no está disponible.");
     await createAdminClient().from("audit_logs").insert({ business_id: record.business_id, actor_user_id: actorId, action: "backup.imported", entity_type: "backup", entity_id: id });
     return preview(record, content);
-  } catch (error) { await markFailure(id); throw error; }
+  } catch (error) { await discardBackup(id); throw error; }
 }
 export async function previewBackup(id: string) {
   const record = await loadRecord(id);

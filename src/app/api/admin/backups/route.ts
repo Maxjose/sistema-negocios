@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentProfile } from "@/lib/auth/session";
 import { BackupError } from "@/features/backups/format";
-import { completeImport, createBackup, downloadBackup, listBackups, prepareImport, previewBackup, restoreBackup } from "@/features/backups/service";
+import { cancelImport, completeImport, createBackup, downloadBackup, listBackups, prepareImport, previewBackup, restoreBackup } from "@/features/backups/service";
 
 export const maxDuration = 300;
 const noStore = { "Cache-Control": "private, no-store" };
@@ -11,6 +11,7 @@ const inputSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("create"), businessId: scopeSchema }).strict(),
   z.object({ operation: z.literal("import-start"), businessId: scopeSchema }).strict(),
   z.object({ operation: z.literal("import-complete"), id: z.uuid() }).strict(),
+  z.object({ operation: z.literal("import-cancel"), id: z.uuid() }).strict(),
   z.object({ operation: z.literal("preview"), id: z.uuid() }).strict(),
   z.object({ operation: z.literal("restore"), id: z.uuid(), confirmation: z.string().max(80) }).strict(),
 ]);
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
       case "create": result = { id: await createBackup(profile.id, input.businessId) }; break;
       case "import-start": result = await prepareImport(profile.id, input.businessId); break;
       case "import-complete": result = await completeImport(profile.id, input.id); break;
+      case "import-cancel": await cancelImport(profile.id, input.id); result = { cancelled: true }; break;
       case "preview": result = await previewBackup(input.id); break;
       case "restore":
         result = await restoreBackup(profile.id, input.id, input.confirmation);

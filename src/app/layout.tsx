@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 
 import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
 import { AppLaunchScreen } from "@/components/pwa/app-launch-screen";
+import { InstallProvider } from "@/components/pwa/install-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -63,9 +64,11 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: `try{const t=localStorage.getItem("theme");document.documentElement.classList.toggle("dark",t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))}catch{}` }} />
       </head>
       <body className="flex min-h-full flex-col">
+        <InstallProvider>
         <AppLaunchScreen />
         {children}
         <ServiceWorkerRegister />
+        </InstallProvider>
       </body>
     </html>
   );

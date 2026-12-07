@@ -71,8 +71,13 @@ export function BackupPanel({ businessId = null }: { businessId?: string | null 
     if (file.size > MAX_ARCHIVE_BYTES || !file.name.endsWith(".json.gz")) { setError("Selecciona un respaldo de Monii App (.json.gz), de hasta 50 MB."); return; }
     await run("Subiendo y validando…", async () => {
       const upload = await operation<{ id: string; path: string; token: string }>({ operation: "import-start", businessId });
-      const { error } = await createClient().storage.from(BACKUP_BUCKET).uploadToSignedUrl(upload.path, upload.token, file, { contentType: "application/gzip" });
-      if (error) throw new Error("No se pudo subir el archivo. Inténtalo nuevamente.");
+      try {
+        const { error } = await createClient().storage.from(BACKUP_BUCKET).uploadToSignedUrl(upload.path, upload.token, file, { contentType: "application/gzip" });
+        if (error) throw error;
+      } catch {
+        await operation({ operation: "import-cancel", id: upload.id }).catch(() => undefined);
+        throw new Error("No se pudo subir el archivo. Inténtalo nuevamente.");
+      }
       const detail = await operation<BackupPreview>({ operation: "import-complete", id: upload.id });
       setNotice("Respaldo importado y validado. Todavía no se han reemplazado datos.");
       setPreview(detail);

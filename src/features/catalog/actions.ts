@@ -130,13 +130,14 @@ export async function createPaymentMethod(
     display_order: formData.get("display_order") || 0,
   });
   if (!parsed.success) return { error: "Revisa los datos del método." };
+  const payment = { ...parsed.data, is_cash: formData.get("is_cash") === "on" };
   const { data, error } = await supabase
     .from("payment_methods")
-    .insert({ ...parsed.data, business_id: businessId })
+    .insert({ ...payment, business_id: businessId })
     .select()
     .single();
   if (error || !data) return { error: error?.message ?? "No se pudo crear." };
-  await audit({ action: "payment_method.created", type: "payment_method", id: data.id, businessId, actorId: profile.id, after: parsed.data });
+  await audit({ action: "payment_method.created", type: "payment_method", id: data.id, businessId, actorId: profile.id, after: payment });
   revalidatePath("/settings");
   return { success: "Método de pago creado." };
 }
@@ -173,12 +174,13 @@ export async function updatePaymentMethod(id: string, formData: FormData) {
     display_order: formData.get("display_order") || 0,
   });
   if (!parsed.success) throw new Error("Datos de método inválidos.");
+  const payment = { ...parsed.data, is_cash: formData.get("is_cash") === "on" };
   const { error } = await supabase
     .from("payment_methods")
-    .update(parsed.data)
+    .update(payment)
     .eq("id", id);
   if (error) throw new Error(error.message);
-  await audit({ action: "payment_method.updated", type: "payment_method", id, businessId, actorId: profile.id, after: parsed.data });
+  await audit({ action: "payment_method.updated", type: "payment_method", id, businessId, actorId: profile.id, after: payment });
   revalidatePath("/settings");
 }
 
@@ -198,17 +200,19 @@ export async function reorderSettings(kind: "categories" | "payment_methods", or
 }
 
 const productSchema = z.object({
+  pricing_mode: z.enum(["fixed", "individual", "global"]).default("fixed"),
+  markup_percent: z.number().min(0).max(10000).multipleOf(0.01).nullable().default(null),
   sale_unit: z.enum(["unit", "weight"]).default("unit"),
   name: z.string().trim().min(1).max(160),
   sku: z.string().trim().max(80).optional(),
   description: z.string().trim().max(1000).optional(),
   category_id: z.union([z.literal(""), z.uuid()]),
-  cost_price: z.coerce.number().min(0).max(999999999999),
-  sale_price: z.coerce.number().min(0).max(999999999999),
+  cost_price: z.coerce.number().min(0).max(999999999999.99),
+  sale_price: z.coerce.number().min(0).max(999999999999.99),
   stock_quantity: z.coerce.number().int().min(0),
   low_stock_threshold: z.coerce.number().int().min(0),
   is_active: z.enum(["true", "false"]).transform((value) => value === "true"),
-});
+}).refine((product) => product.pricing_mode === "individual" ? product.markup_percent !== null : product.markup_percent === null, { message: "Porcentaje inválido" });
 
 function productInput(formData: FormData) {
   const saleUnit = formData.get("sale_unit") === "weight" ? "weight" : "unit";
@@ -221,17 +225,27 @@ function productInput(formData: FormData) {
     return productSchema.safeParse({});
   }
   return productSchema.safeParse({
+    pricing_mode: formData.get("pricing_mode") || "fixed",
+    markup_percent: formData.get("pricing_mode") === "individual" && String(formData.get("markup_percent") ?? "").trim() !== "" ? Number(formData.get("markup_percent")) : null,
     sale_unit: saleUnit,
     name: formData.get("name"),
     sku: formData.get("sku"),
     description: formData.get("description"),
     category_id: formData.get("category_id"),
     cost_price: formData.get("cost_price"),
-    sale_price: formData.get("sale_price"),
+    sale_price: formData.get("pricing_mode") && formData.get("pricing_mode") !== "fixed" ? 0 : formData.get("sale_price"),
     stock_quantity: stock,
     low_stock_threshold: threshold,
     is_active: formData.get("is_active"),
   });
+}
+
+function productWriteError(error: { code?: string; message: string }) {
+  if (error.message.includes("GLOBAL_MARKUP_NOT_CONFIGURED")) return "Configura primero el porcentaje global en Configuración → Precios.";
+  if (error.message.includes("INVALID_MARKUP")) return "Revisa el porcentaje de incremento sobre el costo.";
+  if (error.code === "22003") return "El precio calculado supera el importe permitido. Reduce el costo o el porcentaje.";
+  if (error.code === "40P01") return "El porcentaje global cambió al mismo tiempo. Vuelve a guardar el producto.";
+  return error.message;
 }
 
 export async function createProduct(
@@ -243,9 +257,10 @@ export async function createProduct(
   if (!parsed.success) return { error: "Revisa precios, cantidades y campos obligatorios." };
   const payload = { ...parsed.data, business_id: businessId, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null };
   const { data, error } = await supabase.from("products").insert(payload).select().single();
-  if (error || !data) return { error: error?.message ?? "No se pudo crear." };
-  await audit({ action: "product.created", type: "product", id: data.id, businessId, actorId: profile.id, after: payload });
+  if (error || !data) return { error: error ? productWriteError(error) : "No se pudo crear." };
+  await audit({ action: "product.created", type: "product", id: data.id, businessId, actorId: profile.id, after: data });
   revalidatePath("/products");
+  revalidatePath("/settings");
   if (formData.get("stay_on_list") === "true") return { success: "Producto creado correctamente." };
   redirect(`/products/${data.id}`);
 }
@@ -263,11 +278,12 @@ export async function updateProduct(
   if (before.sale_unit !== parsed.data.sale_unit) return { error: "El tipo de venta no se puede cambiar después de crear el producto. Crea otro producto para usar una medida diferente." };
   const { data: business } = await supabase.from("businesses").select("enable_stock_adjustments").eq("id", businessId).single();
   const payload = { ...parsed.data, stock_quantity: business?.enable_stock_adjustments ? before.stock_quantity : parsed.data.stock_quantity, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null };
-  const { error } = await supabase.from("products").update(payload).eq("id", id);
-  if (error) return { error: error.message };
-  await audit({ action: before.stock_quantity !== payload.stock_quantity ? "product.stock_updated" : "product.updated", type: "product", id, businessId, actorId: profile.id, before, after: payload });
+  const { data: saved, error } = await supabase.from("products").update(payload).eq("id", id).select().single();
+  if (error) return { error: productWriteError(error) };
+  await audit({ action: before.stock_quantity !== payload.stock_quantity ? "product.stock_updated" : "product.updated", type: "product", id, businessId, actorId: profile.id, before, after: saved });
   revalidatePath("/products");
   revalidatePath(`/products/${id}`);
+  revalidatePath("/settings");
   return { success: "Producto actualizado." };
 }
 

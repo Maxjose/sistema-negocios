@@ -1,4 +1,10 @@
 export const auditActionLabels: Record<string, string> = {
+  "team.member_created": "Vendedor creado",
+  "team.member_updated": "Vendedor y permisos actualizados",
+  "notice.published": "Notificación publicada o corregida",
+  "notice.draft_saved": "Borrador de notificación guardado",
+  "notice.withdrawn": "Notificación retirada",
+  "notice.confirmed": "Lectura de notificación confirmada",
   "backup.created": "Respaldo creado",
   "backup.imported": "Respaldo importado",
   "backup.restored": "Respaldo restaurado",
@@ -6,6 +12,7 @@ export const auditActionLabels: Record<string, string> = {
   "business.updated": "Negocio actualizado",
   "business.logo_updated": "Logotipo actualizado",
   "business.features_updated": "Funciones del negocio actualizadas",
+  "business.pricing_updated": "Porcentaje global de precios actualizado",
   "owner.created": "Propietario creado",
   "owner.updated": "Propietario actualizado",
   "owner.activated": "Propietario activado",

@@ -1,28 +1,33 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requireRole } from "@/lib/auth/session";
+import { requireBusinessMember, requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
-export type SaleState = { error?: string };
+export type SaleState = { error?: string; saleId?: string; refreshCatalog?: boolean };
 const saleSchema = z.object({
   items: z.array(z.object({ product_id: z.uuid(), quantity: z.number().int().positive().max(2_147_483_647), sale_unit: z.enum(["unit", "weight"]) })).min(1).max(100),
-  payments: z.array(z.object({ payment_method_id: z.string(), amount: z.number().min(0) })).min(1).max(5),
+  payments: z.array(z.object({
+    payment_method_id: z.string(),
+    amount: z.number().min(0).max(999_999_999_999.99).multipleOf(0.01),
+    cash_received: z.number().positive().max(999_999_999_999.99).multipleOf(0.01).optional(),
+  })).max(5),
   discount: z.number().min(0),
   note: z.string().max(500),
   sale_type: z.enum(["cash", "credit"]),
   customer_id: z.union([z.literal(""), z.uuid()]),
   due_date: z.string(),
+  currency_code: z.string(),
 });
 
 export async function confirmSale(_state: SaleState, formData: FormData): Promise<SaleState> {
-  await requireRole("owner");
+  const profile = await requireBusinessMember();
+  const saleType = formData.get("sale_type") === "credit" ? "credit" : "cash";
   let items: unknown;
   let payments: unknown;
   try {
     items = JSON.parse(String(formData.get("items")));
-    payments = JSON.parse(String(formData.get("payments")));
+    payments = saleType === "credit" ? [] : JSON.parse(String(formData.get("payments")));
   } catch {
     return { error: "La venta contiene datos inválidos." };
   }
@@ -31,28 +36,39 @@ export async function confirmSale(_state: SaleState, formData: FormData): Promis
     payments,
     discount: Number(formData.get("discount") || 0),
     note: String(formData.get("note") || ""),
-    sale_type: formData.get("sale_type") === "credit" ? "credit" : "cash",
+    sale_type: saleType,
     customer_id: String(formData.get("customer_id") || ""),
     due_date: String(formData.get("due_date") || ""),
+    currency_code: String(formData.get("currency_code") || ""),
   });
   if (!parsed.success) return { error: "Revisa los productos, cantidades y pagos." };
+  if (profile.role === "seller" && parsed.data.discount > 0 && !profile.can_discount) return { error: "El dueño no ha autorizado descuentos para tu cuenta." };
+  if (profile.role === "seller" && parsed.data.sale_type === "credit" && !profile.can_credit) return { error: "El dueño no ha autorizado ventas a crédito para tu cuenta." };
   const supabase = await createClient();
   if (parsed.data.sale_type === "credit" && (!parsed.data.customer_id || !/^\d{4}-\d{2}-\d{2}$/.test(parsed.data.due_date))) {
     return { error: "Selecciona el cliente y la fecha de vencimiento." };
   }
-  if (parsed.data.sale_type === "cash" && parsed.data.payments.some((payment) => !z.uuid().safeParse(payment.payment_method_id).success || payment.amount <= 0)) {
+  if (parsed.data.sale_type === "cash" && (!parsed.data.payments.length || !/^[A-Z]{3}$/.test(parsed.data.currency_code) ||
+    parsed.data.payments.some((payment) => !z.uuid().safeParse(payment.payment_method_id).success || payment.amount <= 0 ||
+      (payment.cash_received !== undefined && payment.cash_received < payment.amount)))) {
     return { error: "Revisa los métodos y montos de pago." };
   }
   const request = parsed.data.sale_type === "credit"
     ? supabase.rpc("confirm_credit_sale", { p_items: parsed.data.items, p_customer_id: parsed.data.customer_id, p_due_date: parsed.data.due_date, p_discount: parsed.data.discount, p_note: parsed.data.note })
-    : supabase.rpc("confirm_sale_v3", { p_items: parsed.data.items, p_payments: parsed.data.payments, p_customer_id: parsed.data.customer_id || null, p_discount: parsed.data.discount, p_note: parsed.data.note });
+    : supabase.rpc("confirm_sale_v4", { p_items: parsed.data.items, p_payments: parsed.data.payments, p_customer_id: parsed.data.customer_id || null, p_discount: parsed.data.discount, p_note: parsed.data.note, p_currency_code: parsed.data.currency_code });
   const { data, error } = await request;
   if (error) {
-    if (error.message.includes("SALE_UNIT_CHANGED")) return { error: "La medida del producto cambió. Recarga los productos antes de vender." };
-    if (error.message.includes("INSUFFICIENT_STOCK")) return { error: "La existencia cambió. Revisa las cantidades." };
+    if (error.message.includes("SELLER_DISCOUNTS_DISABLED")) return { error: "El dueño no ha autorizado descuentos para tu cuenta." };
+    if (error.message.includes("SELLER_CREDITS_DISABLED")) return { error: "El dueño no ha autorizado ventas a crédito para tu cuenta." };
+    if (error.message.includes("SALE_UNIT_CHANGED") || error.message.includes("PRODUCT_NOT_AVAILABLE")) {
+      return { error: "Un producto cambió o ya no está disponible. Revisa el carrito.", refreshCatalog: true };
+    }
+    if (error.message.includes("INSUFFICIENT_STOCK")) return { error: "La existencia cambió. Revisa las cantidades.", refreshCatalog: true };
     if (error.message.includes("DISCOUNTS_DISABLED")) return { error: "Los descuentos están desactivados para este negocio." };
     if (error.message.includes("SALE_NOTES_DISABLED")) return { error: "Las notas están desactivadas para este negocio." };
     if (error.message.includes("PAYMENT_TOTAL_MISMATCH")) return { error: "Los pagos deben sumar exactamente el total." };
+    if (error.message.includes("SALE_CURRENCY_CHANGED")) return { error: "La moneda del negocio cambió. Recarga la página antes de confirmar la venta." };
+    if (error.message.includes("INVALID_CASH_PAYMENT")) return { error: "Revisa los métodos de pago y el efectivo recibido. Si cambió un método, recarga la página." };
     if (error.message.includes("CREDITS_DISABLED")) return { error: "Las ventas a crédito están desactivadas." };
     if (error.message.includes("INVALID_CUSTOMER")) return { error: "El cliente no está disponible." };
     if (error.message.includes("INVALID_DUE_DATE")) return { error: "La fecha de vencimiento no es válida." };
@@ -60,7 +76,8 @@ export async function confirmSale(_state: SaleState, formData: FormData): Promis
   }
   revalidatePath("/products");
   revalidatePath("/sales");
-  redirect(`/sales/${data}`);
+  revalidatePath("/sales/new");
+  return { saleId: String(data) };
 }
 
 export async function voidSale(id: string, formData: FormData) {

@@ -19,7 +19,7 @@ export default async function LoginPage() {
         ? "/change-password"
         : profile.role === "super_admin"
           ? "/admin"
-          : "/dashboard",
+          : profile.role === "seller" ? "/sales/new" : "/dashboard",
     );
   }
 

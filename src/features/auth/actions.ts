@@ -46,9 +46,17 @@ export async function login(
     .eq("id", authData.user.id)
     .single();
 
-  const business = Array.isArray(profile?.businesses)
+  let business = Array.isArray(profile?.businesses)
     ? profile.businesses[0]
     : profile?.businesses;
+  if (profile?.role === "seller") {
+    const { data: context, error: contextError } = await supabase.rpc("seller_business_context");
+    if (contextError || !context) {
+      await supabase.auth.signOut();
+      return { error: "No se pudo verificar el acceso al negocio." };
+    }
+    business = context;
+  }
   const businessIsAllowed =
     profile?.role === "super_admin" || business?.status === "active";
 
@@ -62,7 +70,7 @@ export async function login(
     return { error: "Esta cuenta no está activa. Contacta al administrador." };
   }
   const { data: maintenanceMode, error: maintenanceError } = await supabase.rpc("is_maintenance_mode");
-  if (maintenanceError || (profile.role === "owner" && maintenanceMode)) {
+  if (maintenanceError || (profile.role !== "super_admin" && maintenanceMode)) {
     await supabase.auth.signOut();
     return { error: maintenanceMode ? "El sistema está temporalmente en mantenimiento." : "No se pudo verificar el estado del sistema." };
   }
@@ -75,7 +83,7 @@ export async function login(
     return { error: "No se pudo completar el acceso. Intenta nuevamente." };
   }
 
-  const planExpired = profile.role === "owner" && business?.plan_expires_at && new Date(business.plan_expires_at) <= new Date();
+  const planExpired = profile.role !== "super_admin" && business?.plan_expires_at && new Date(business.plan_expires_at) <= new Date();
   redirect(
     planExpired
       ? "/plan-expired"
@@ -83,7 +91,7 @@ export async function login(
       ? "/change-password"
       : profile.role === "super_admin"
         ? "/admin"
-        : "/dashboard",
+        : profile.role === "seller" ? "/sales/new" : "/dashboard",
   );
 }
 
@@ -136,7 +144,7 @@ export async function changeInitialPassword(
     .select("role")
     .eq("id", userId)
     .single();
-  redirect(profile?.role === "super_admin" ? "/admin" : "/dashboard");
+  redirect(profile?.role === "super_admin" ? "/admin" : profile?.role === "seller" ? "/sales/new" : "/dashboard");
 }
 
 const accountPasswordSchema = z

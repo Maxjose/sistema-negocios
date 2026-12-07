@@ -1,492 +1,278 @@
-# Plan técnico — Sistema de gestión de negocios
+# Estado técnico — Monii App
 
-## Estado de implementación
+Actualizado el 9 de octubre de 2026. Este documento describe la implementación presente en el repositorio; no certifica el estado de producción ni la aplicación de migraciones en una base remota. Sustituye el plan inicial del MVP, cuyo alcance fue ampliado durante el desarrollo.
 
-- Fase 0: completada.
-- Fase 1: completada.
-- Fase 2: completada.
-- Fase 3: completada.
-- Fase 4: completada.
-- Fase 5: completada.
-- Fase 6: siguiente — dashboard y reportes.
+## 1. Alcance implementado
 
-## 1. Objetivo del MVP
+Varios propietarios pueden compartir un negocio y gestionar catálogo, inventario, ventas, clientes, cobros y reportes. El superadministrador administra negocios, usuarios, planes, funciones, mantenimiento, tasas y respaldos.
 
-Construir una aplicación web multiempresa para que cada propietario pueda:
+| Módulo | Implementación |
+| --- | --- |
+| Autenticación | Acceso privado, cambio inicial obligatorio, cambio de contraseña y revocación administrativa de sesiones |
+| Equipo | Alta de vendedores por el propietario, permisos individuales, desactivación y atribución de ventas |
+| Administración | Alta/edición de negocios y propietarios, estados, identidad, logos, planes y auditoría |
+| Catálogo | Productos, categorías, métodos de pago, imágenes, importación CSV y orden de configuración |
+| Precios | Precio fijo, incremento individual/global sobre costo y actualización de productos vinculados |
+| Inventario | Stock actual, alertas, ajustes con motivo y productos por unidad o peso |
+| Ventas | POS, SKU/escáner, descuentos, notas, pagos mixtos, crédito, comprobantes y anulación |
+| Clientes y cobros | Clientes, cuentas por cobrar manuales o procedentes de crédito y abonos |
+| Reportes | Indicadores, periodos, evolución, rankings, distribución de pagos y valor de inventario |
+| Monedas | Equivalencias VES/COP desde USD, tasas automáticas/manuales y copia histórica |
+| Interfaz/PWA | Responsive, navegación móvil/lateral, temas, colores, instalación y pantalla offline |
+| Notificaciones | Avisos internos masivos/seleccionados, prioridades, borradores, vencimiento, revisiones y confirmación por negocio |
+| Respaldos | Creación, descarga, importación, vista previa y restauración por negocio o plataforma |
 
-- iniciar sesión con una cuenta creada por el administrador principal;
-- gestionar productos, categorías y métodos de pago;
-- mantener manualmente la existencia actual de cada producto;
-- registrar ventas con uno o varios productos;
-- descontar existencias al confirmar una venta;
-- anular ventas y restaurar sus existencias;
-- consultar ventas, ganancias brutas, productos más vendidos y alertas de stock;
-- utilizar el sistema desde móvil, tablet y escritorio.
+No hay módulos de gastos, proveedores, compras, facturación fiscal o múltiples sucursales. Tampoco hay registro público ni ventas sin conexión. Los ajustes registrados no equivalen a un kardex completo de todos los movimientos.
 
-El administrador principal podrá crear y administrar negocios y usuarios, modificar la identidad y configuración de cada negocio y consultar el registro de actividad.
+## 2. Arquitectura y dependencias
 
-Quedan fuera del MVP: registro público, gastos, proveedores, compras, kardex o historial de movimientos de inventario, facturación fiscal, múltiples sucursales, cuentas por cobrar, ventas sin conexión y exportaciones avanzadas.
-
-## 2. Decisiones técnicas
-
-### Aplicación
-
-- Next.js con App Router y TypeScript.
-- Renderizado del lado del servidor para las pantallas autenticadas y componentes cliente solo donde exista interacción.
-- Tailwind CSS y componentes accesibles basados en shadcn/ui.
-- Recharts para gráficos.
-- React Hook Form y Zod para formularios y validación compartida.
-- PWA responsive, instalable al final del MVP.
-
-### Backend
-
-- Supabase:
-  - PostgreSQL como base de datos;
-  - Auth para sesiones y contraseñas;
-  - Storage para logotipos y fotografías;
-  - Row Level Security (RLS) para aislar cada negocio;
-  - funciones PostgreSQL transaccionales para confirmar y anular ventas.
-- Vercel para despliegues de la aplicación.
-
-### Convenciones
-
-- El dinero se almacenará como `numeric(14,2)`, nunca como coma flotante.
-- Las cantidades de producto serán enteros positivos.
-- Las fechas se almacenarán en UTC y se presentarán usando la zona horaria del negocio.
-- Las entidades usadas históricamente no se borrarán: se desactivarán.
-- Una venta confirmada será inmutable. Para corregirla se anula y se crea otra.
-- Los totales de venta se calcularán en el servidor; nunca se confiará en totales enviados por el navegador.
-
-## 3. Arquitectura
-
-Se utilizará un monolito modular:
+Monolito modular:
 
 ```text
 Navegador / PWA
       |
-Next.js (UI, Server Actions, Route Handlers)
+Next.js: Server Components, componentes cliente, Server Actions, Route Handlers
       |
-Supabase (Auth, PostgreSQL, Storage, RLS, RPC)
+Supabase: Auth, PostgreSQL, RLS, funciones RPC y Storage
 ```
 
-Módulos funcionales:
-
-```text
-Autenticación
-Administración
-Negocios
-Usuarios
-Productos
-Categorías
-Métodos de pago
-Ventas
-Dashboard y reportes
-Auditoría
-```
-
-Estructura prevista:
+- Next.js 16.2.11 con App Router, React 19.2.4 y TypeScript.
+- Tailwind CSS 4 y componentes propios; no hay dependencias de Recharts o shadcn/ui.
+- React Hook Form y Zod para formularios y validación.
+- ZXing para escaneo, Lucide para iconos y Vitest/Testing Library para pruebas.
+- Configuración de cron de Vercel para las tasas automáticas.
 
 ```text
 src/
   app/
-    (auth)/
-    (owner)/
-    admin/
-    api/
-  components/
+    (auth)/       acceso, contraseña, plan vencido y mantenimiento
+    (owner)/      dashboard, catálogo, ventas, clientes, cobros y configuración
+    admin/        negocios, propietarios, actividad y configuración global
+    api/          respaldos administrativos y actualización de tasas
+  components/     estructura visual, marca, UI y PWA
   features/
-    auth/
-    businesses/
-    users/
-    products/
-    sales/
-    reports/
+    auth/ admin/ catalog/ sales/ customers/ reports/ currency/ backups/ pricing/ settings/ notices/ updates/ team/
   lib/
-    auth/
-    database/
-    validation/
-    money/
-  types/
-supabase/
-  migrations/
-  seed.sql
-  tests/
-public/
+    auth/         perfil actual y requisitos de rol
+    supabase/     clientes de navegador, servidor, proxy y administración
+    env.ts money.ts utils.ts
+  proxy.ts        actualización de sesión y redirecciones iniciales
+supabase/migrations/ esquema incremental, políticas, triggers y RPC
+scripts/          verificaciones y herramientas administrativas
+public/           marca, iconos, service worker y pantalla offline
 ```
 
-## 4. Roles y autorización
+Los módulos suelen agrupar `actions.ts`, `data.ts`, `types.ts` y componentes. Las consultas se ejecutan en servidor; algunas dependen de RLS para delimitar el negocio sin un filtro explícito `business_id`.
 
-### `super_admin`
+Antes de escribir código Next.js se deben leer las guías pertinentes de `node_modules/next/dist/docs/`, conforme a `AGENTS.md`. La convención actual es `proxy.ts`, no `middleware.ts`.
 
-- Acceso global.
-- Crear, editar, activar y desactivar negocios.
-- Crear usuarios y asignarlos a un negocio.
-- Restablecer accesos y desactivar usuarios.
-- Cambiar nombre, logo, moneda, zona horaria y datos del negocio.
-- Acceder a información de soporte y auditoría.
+## 3. Roles y acceso
 
-### `owner`
+- `super_admin`: administración global, usuarios, configuración y respaldos.
+- `owner`: operaciones de su negocio; varios propietarios pueden compartirlo.
+- `seller`: registrar ventas y consultar las propias, sin costos, ganancias ni administración del negocio.
 
-- Acceso exclusivo a su negocio.
-- Gestionar productos, categorías y métodos de pago.
-- Registrar y anular ventas.
-- Consultar dashboard y reportes.
-- Cambiar su propia contraseña.
+El proxy refresca las cookies de Supabase y realiza controles iniciales de autenticación. Layouts, consultas y acciones comprueban perfiles y roles. El acceso del propietario considera usuario/negocio activos, vencimiento del plan, mantenimiento y cambio inicial de contraseña. RLS aporta aislamiento en PostgreSQL; ocultar navegación no sustituye autorización.
 
-La autorización se aplicará en cuatro niveles:
+Las operaciones privilegiadas usan la clave de servicio desde servidor. Las imágenes privadas se sirven mediante URLs firmadas. La API de respaldos exige superadministrador, contraseña inicial ya cambiada y mismo origen en las peticiones de modificación.
 
-1. middleware para impedir acceso a rutas no autenticadas;
-2. layouts y navegación según rol;
-3. validación en cada acción de servidor;
-4. RLS en PostgreSQL como última barrera.
+El propietario crea vendedores desde `/settings?tab=team`, con contraseña temporal
+y cambio inicial obligatorio. Los permisos `profiles.can_discount` y `can_credit`
+comienzan desactivados y se intersectan con las funciones del negocio. El servidor
+deriva el negocio desde el propietario autenticado; el formulario no puede asignar
+roles o negocios. Solo se elimina la cuenta Auth recién creada si falla su vinculación.
 
-Ocultar un botón no se considerará una medida de seguridad.
+`current_business_id()` sigue reservado a propietarios. Los vendedores reciben
+catálogo y ventas mediante RPC que enumeran campos seguros, sin acceso directo a
+tablas con costos ni al porcentaje global. Las funciones de confirmación, incluidas
+las versiones anteriores, comprueban permisos, cambio inicial, plan, mantenimiento
+y sesión vigente. Desactivar un vendedor elimina sus sesiones; el JWT anterior no
+recupera acceso al reactivar la cuenta. La configuración del vendedor se limita a
+seguridad y actualizaciones. No hay roles personalizados, invitaciones por correo,
+eliminación de vendedores ni cupos de usuarios por plan en esta entrega.
 
-## 5. Modelo de datos inicial
+Las ventas ya almacenaban `created_by`. El historial y los comprobantes resuelven
+el nombre actual del perfil; la exportación lo incluye y el propietario puede
+filtrar por usuario. No se cambia la autoría histórica ni se crea una columna nueva
+en ventas. Renombrar un perfil cambia el nombre presentado, no su identificador.
 
-### Tablas principales
+## 4. Configuración por negocio
 
-#### `businesses`
+La identidad incluye nombre, logo, moneda base, zona horaria y datos de contacto. El propietario puede escoger el acento y configurar categorías, métodos de pago y monedas equivalentes.
 
-- `id`
-- `name`
-- `logo_path`
-- `currency_code`
-- `timezone`
-- datos de contacto opcionales
-- `status`
-- `created_at`, `updated_at`
+El administrador controla:
 
-#### `profiles`
+```text
+use_stock                 allow_discounts
+allow_sale_notes          enable_customers
+enable_credits            enable_stock_adjustments
+enable_multicurrency      enable_barcode_scanner
+```
 
-Extiende al usuario de Supabase Auth:
+Los planes son `free`, `basic`, `premium` y `unlimited`. Al asignar uno distinto de `unlimited`, la acción administrativa establece 30 días de vigencia; `unlimited` no vence. Las funciones se configuran con indicadores propios; no se debe inferir una matriz de prestaciones solo por el nombre del plan. El mantenimiento es global y también se activa durante el bloqueo de una restauración.
 
-- `id` igual al ID de Auth
-- `business_id`, nulo para el administrador principal
-- `full_name`
-- `role`: `super_admin` u `owner`
-- `status`
-- `must_change_password`
-- `last_login_at`
-- `created_at`, `updated_at`
+## 5. Modelo de datos y convenciones
 
-#### `categories`
+Las migraciones son la fuente de verdad de columnas, restricciones y permisos.
 
-- `id`, `business_id`
-- `name`, `description`
-- `is_active`
-- `display_order`
-- marcas de tiempo
+| Tablas | Finalidad |
+| --- | --- |
+| `businesses`, `profiles` | Negocios, identidad, configuración, planes y usuarios |
+| `categories`, `payment_methods`, `products` | Catálogo, cobro e inventario |
+| `sales`, `sale_items`, `sale_payments` | Venta, detalle histórico y pagos |
+| `customers`, `receivables`, `receivable_payments` | Clientes, deudas y abonos |
+| `inventory_adjustments` | Ajustes de stock con cantidades y motivo |
+| `exchange_rates`, `business_currencies`, `sale_exchange_rates` | Tasas globales, configuración e historial |
+| `audit_logs`, `platform_settings` | Auditoría y mantenimiento |
+| `business_backups`, `backup_operation` | Metadatos de copias y bloqueo de restauración |
 
-Restricción única por negocio para el nombre normalizado.
-
-#### `payment_methods`
-
-- `id`, `business_id`
-- `name`
-- `is_active`
-- `display_order`
-- marcas de tiempo
-
-#### `products`
-
-- `id`, `business_id`, `category_id`
-- `name`, `sku`, `description`, `image_path`
-- `cost_price`, `sale_price`
-- `stock_quantity`
-- `low_stock_threshold`
-- `is_active`
-- marcas de tiempo
-
-Restricciones:
-
-- precios mayores o iguales a cero;
-- existencia y umbral mayores o iguales a cero;
-- SKU único por negocio cuando exista.
-
-#### `sales`
-
-- `id`, `business_id`
-- `sale_number`
-- `sold_at`
-- `subtotal`, `discount`, `total`
-- `total_cost`, `gross_profit`
-- `payment_method_id`
-- copia histórica del nombre del método de pago
-- `status`: `completed` o `voided`
-- `note`
-- `created_by`
-- datos de anulación: usuario, fecha y motivo
-- marcas de tiempo
-
-#### `sale_items`
-
-- `id`, `sale_id`, `product_id`
-- copias históricas de nombre, SKU y categoría
-- `quantity`
-- `unit_cost`, `unit_price`
-- `discount`, `subtotal`, `gross_profit`
-
-#### `audit_logs`
-
-- `id`, `business_id`, `actor_user_id`
-- `action`
-- `entity_type`, `entity_id`
-- `before_data`, `after_data` en JSON
-- `created_at`
-
-La base de datos no tendrá una tabla de movimientos de inventario en el MVP. La trazabilidad disponible será la venta, la anulación y la auditoría de cambios manuales al producto.
+- Importes de ventas y precios en SQL con precisión decimal; PostgreSQL calcula los totales definitivos.
+- Cantidades enteras: unidades para `sale_unit = 'unit'`, gramos para `sale_unit = 'weight'`.
+- En productos por peso, costo y precio son por kilogramo; 1.000 gramos equivalen a 1 kg.
+- La unidad de venta del producto es inmutable para conservar el significado del stock y las anulaciones.
+- Fechas almacenadas con zona horaria y periodos presentados según el negocio.
+- Ventas confirmadas sin edición: se anulan y se crean nuevamente para corregirlas.
+- Detalles históricos conservan nombres, SKU, categoría, precios, costos y unidad de venta.
+- Imágenes JPG, PNG y WebP, hasta 5 MB.
 
 ## 6. Operaciones críticas
 
-### Confirmar venta
+### Venta al contado
 
-Se ejecutará en una única transacción PostgreSQL:
+La Server Action valida el formulario y llama a `confirm_sale_v3`, que añade cliente opcional al flujo de pagos mixtos de `confirm_sale_v2`, apoyado en `confirm_sale`. Se admiten hasta 100 productos y cinco pagos; los pagos deben sumar el total y los métodos no pueden repetirse.
 
-1. validar usuario, negocio y método de pago;
-2. bloquear las filas de los productos implicados;
-3. comprobar que estén activos y tengan existencia suficiente;
-4. tomar de la base de datos precios y costos vigentes;
-5. calcular subtotales, descuentos, costo y ganancia;
-6. crear cabecera y detalles históricos;
-7. descontar existencias;
-8. registrar auditoría;
-9. confirmar toda la operación.
+En una transacción se comprueban usuario/negocio, productos y métodos; se bloquean productos, se calculan importes desde precios guardados, se asigna la secuencia por negocio, se crean detalles y se descuenta stock cuando `use_stock` está habilitado. Un fallo revierte toda la operación. El número se presenta con formato `V-000001`.
 
-Si falla cualquier paso, no se guardará la venta ni se modificará el stock.
+### Crédito, cobros y anulación
 
-### Anular venta
+`confirm_credit_sale` requiere cliente y fecha de vencimiento, comprueba la función de créditos y crea la venta con su cuenta por cobrar. También pueden registrarse cuentas por cobrar manuales y abonos mediante `record_receivable_payment`.
 
-Otra transacción:
+`void_sale` requiere motivo y evita restaurar existencias dos veces. Respeta si el stock se aplicó originalmente. Un trigger gestiona la cuenta por cobrar asociada a una venta anulada. `adjust_product_stock` registra los ajustes de stock.
 
-1. comprobar que la venta está completada;
-2. bloquear la venta y los productos;
-3. marcarla como anulada;
-4. restaurar las cantidades;
-5. registrar responsable, fecha y motivo;
-6. registrar auditoría.
+### Reportes y monedas
 
-La operación será idempotente para impedir una doble restauración.
+`business_report` agrega ventas completadas, costos, ganancias, productos, pagos e inventario. La migración de peso adapta las agregaciones. El módulo de periodos convierte los límites según la zona horaria.
 
-### Edición manual de stock
+Las equivalencias VES/COP dependen de la función habilitada y de una tasa efectiva disponible. La tasa puede ser manual o automática con ajuste y redondeo. Las tasas automáticas disponibles tienen moneda base USD; el trigger que copia tasas por venta también exige USD como moneda base.
 
-Se realizará desde el formulario de producto. Aunque no habrá módulo de movimientos, el cambio anterior y el nuevo quedarán registrados en `audit_logs`.
+VES utiliza BCV Today y un respaldo en jsDelivr; COP utiliza Datos Abiertos Colombia. El servicio conserva la tasa previa ante errores y marca variaciones superiores al 25 % para revisión. Puede avisar por Telegram al fallar o recuperarse. El cron diario se ejecuta a las 10:15 UTC y requiere `CRON_SECRET`; no utiliza `BCV_API_KEY`.
 
-## 7. Seguridad
+### Precios de productos
 
-- RLS activa en todas las tablas de negocio.
-- Ningún propietario podrá elegir o cambiar su `business_id`.
-- Las tareas administrativas de Auth se ejecutarán únicamente en servidor.
-- La clave `service_role` nunca llegará al navegador.
-- Buckets separados o rutas prefijadas por negocio para imágenes.
-- Validación de tipo, tamaño y extensión de archivos.
-- URLs firmadas si las imágenes no son públicas.
-- Cookies seguras y protección de sesión provista por Supabase SSR.
-- Rate limiting para inicio de sesión y acciones sensibles si el proveedor no lo cubre suficientemente.
-- Registro de creación/desactivación de usuarios, cambios de negocio, cambios de stock y anulaciones.
-- Confirmación explícita y motivo obligatorio para anular ventas.
-- Pruebas automatizadas de aislamiento entre negocios.
+`businesses.global_markup_percent` guarda el incremento global sobre el costo;
+`products.pricing_mode` distingue `fixed`, `individual` y `global`, y
+`products.markup_percent` almacena únicamente el porcentaje individual.
+Los porcentajes admiten 0–10.000 y hasta dos decimales. El precio final sigue
+almacenado en `sale_price`, calculado en SQL como
+`round(cost_price * (1 + porcentaje / 100), 2)` para productos por porcentaje.
 
-## 8. Experiencia de usuario
+La RPC `set_global_markup` valida propietario activo, negocio, contraseña inicial,
+vigencia y mantenimiento. Una función privada modifica solo su porcentaje; un
+trigger actualiza todos sus productos vinculados y registra auditoría en la misma
+transacción. Los cambios de costo/modalidad también recalculan el precio.
+Los bloqueos evitan confirmar precios desactualizados durante un cambio global;
+si PostgreSQL detecta un conflicto de bloqueo, se revierte la transacción y se
+solicita reintentar. Un desbordamiento también revierte la actualización completa.
 
-### Propietario
+La migración asigna precio fijo a los productos anteriores sin recalcularlos.
+El CSV mantiene ese valor predeterminado. Las ventas continúan copiando sus
+precios históricos. El porcentaje global queda inicialmente sin configurar.
+Los respaldos del esquema inmediatamente anterior se adaptan a precio fijo y
+porcentajes nulos, conservando sus importes; otras incompatibilidades de esquema
+siguen rechazándose.
 
-- Escritorio: barra lateral; móvil: navegación inferior.
-- Acción “Vender” destacada.
-- Venta en dos paneles para escritorio/tablet y flujo compacto para móvil.
-- Dashboard con periodo seleccionable.
-- Productos como tabla en escritorio y tarjetas en móvil.
-- Estados claros: disponible, stock bajo, agotado e inactivo.
+### Respaldos
 
-### Administrador
+El superadministrador puede respaldar un negocio o toda la plataforma. El JSON comprimido contiene tablas seleccionadas e imágenes, identidad de proyecto, versión, huella de esquema y comprobaciones de integridad.
 
-- Área `/admin` separada visualmente.
-- Listas de negocios y usuarios con búsqueda y filtros.
-- Formularios para crear negocio y cuenta inicial.
-- Indicador visible si en el futuro se implementa modo de soporte/impersonación.
+La restauración exige confirmación, compatibilidad de proyecto/esquema/usuarios, bloqueo temporal de escrituras y copia de seguridad previa. Las imágenes se cargan con nombres nuevos antes de aplicar SQL; la restauración de datos es transaccional. No recrea contraseñas ni sesiones de Supabase Auth. Más detalles en [supabase/README.md](supabase/README.md).
 
-## 9. Reportes del MVP
+Los vendedores existentes deben pertenecer al mismo negocio. La restauración
+conserva su nombre, estado y permisos actuales, sin reactivar cuentas ni recuperar
+autorizaciones antiguas; los vendedores que no figuran en la copia quedan inactivos.
+La huella de esquema excluye únicamente los dos permisos nuevos del perfil, que no
+se restauran. Así se mantienen compatibles las copias anteriores y el cliente
+desplegado mientras se publica la interfaz de equipo.
 
-- total vendido;
-- costo de productos vendidos;
-- ganancia bruta;
-- cantidad de ventas y unidades;
-- ticket promedio;
-- evolución diaria de ventas y ganancia;
-- productos por unidades, facturación y ganancia;
-- distribución por método de pago;
-- productos agotados y con stock bajo;
-- valor del inventario a costo.
+## 7. PWA y experiencia de usuario
 
-Solo las ventas `completed` entrarán en las métricas. Los cálculos se resolverán mediante consultas o funciones SQL agregadas, con índices sobre negocio, fecha, estado y claves de relación.
+### Notificaciones internas
 
-## 10. Estrategia de pruebas
+Administración en `/admin/notices`, `/admin/notices/new` y `/admin/notices/[id]`.
+El administrador puede guardar borradores, publicar con vista previa, seleccionar
+negocios o enviar a todos, corregir versiones y retirar avisos. El destinatario
+Todos es dinámico: los negocios nuevos reciben los avisos generales vigentes.
 
-### Unitarias
+El negocio accede desde Perfil → Notificaciones (`/notifications`), con contador
+de pendientes en el perfil. Todas las lecturas requieren un diálogo de
+confirmación; se registra una confirmación por negocio y versión, con fecha y
+usuario del servidor. Las correcciones incrementan la versión sin borrar
+confirmaciones anteriores; un intento de confirmar una versión desactualizada
+se rechaza.
 
-- cálculos monetarios;
-- descuentos;
-- ganancias;
-- validadores y permisos puros.
+Prioridades informativa, importante (franja) y urgente (ventana fuera de
+`/sales/new`). Posponer una urgente solo evita repetirla durante la sesión;
+no confirma su lectura. Los vencidos permanecen en el historial sin alertas.
+El vencimiento es al final del día de Caracas. Se consulta el resumen cada
+60 segundos con la app visible y al recuperar foco, mediante `/api/notices`;
+no se usan notificaciones push.
 
-### Integración de base de datos
+Tablas independientes `business_notices`, `notice_recipients` y `notice_receipts`,
+con RLS, lectura autenticada y escrituras solo mediante RPC autorizadas.
+Los avisos no se exportan ni restauran con los respaldos transaccionales y no
+modifican su huella de compatibilidad. No se alteran productos ni ventas.
 
-- políticas RLS;
-- confirmación concurrente de ventas;
-- stock insuficiente;
-- rollback completo ante errores;
-- anulación única y restauración correcta;
-- aislamiento entre negocios.
+Barra lateral en escritorio y navegación inferior en móvil, temas claro/oscuro y acento por negocio. Hay manifiesto, iconos, registro del service worker y controles de actualización.
 
-### End-to-end
+La barra superior ofrece Instalar a la izquierda del control de tema. Un proveedor
+en el layout raíz conserva el evento nativo de instalación entre rutas y login;
+cada evento se consume una sola vez. iOS/iPadOS reciben instrucciones en un
+diálogo modal accesible. Chrome/Android usan el aviso nativo cuando está disponible
+y, en caso contrario, instrucciones del menú. El control se oculta al abrir la
+app en modo standalone o confirmar la instalación mediante `appinstalled`.
 
-- acceso por rol;
-- CRUD de producto;
-- venta completa;
-- intento de sobreventa;
-- anulación;
-- dashboard actualizado;
-- creación de negocio y usuario por administrador.
+El service worker almacena iconos y recursos de `/_next/static/`. Las navegaciones consultan la red y muestran `offline.html` al fallar. No almacena operaciones de venta ni proporciona acceso offline a datos autenticados.
 
-### Calidad
+### Pendiente: animaciones, efectos y respuesta háptica
 
-- lint y comprobación de tipos;
-- pruebas en anchos móvil, tablet y escritorio;
-- accesibilidad básica con navegación por teclado y etiquetas;
-- auditoría de rendimiento antes del lanzamiento.
+Solicitud registrada el 9 de octubre de 2026 para una futura mejora de la experiencia
+de interacción. Esta tarea queda pendiente de implementación:
 
-## 11. Fases de implementación
+- [ ] Definir duraciones, curvas de movimiento y efectos consistentes para toda la interfaz.
+- [ ] Añadir respuesta visual al pulsar botones y estados de carga, éxito y error.
+- [ ] Mejorar transiciones de ventanas, menús, pestañas y bloques expandibles.
+- [ ] Incorporar vibraciones breves en interacciones relevantes, cuando el dispositivo y el navegador lo permitan, con alternativa visual y opción de desactivarlas.
+- [ ] Respetar la preferencia de movimiento reducido y verificar accesibilidad, rendimiento y comportamiento en escritorio, Android e iOS.
 
-### Fase 0 — Preparación y decisiones
+Revisar las animaciones existentes para mantener un comportamiento uniforme.
+Los efectos deben acompañar las acciones sin retrasarlas ni interferir con los formularios.
 
-Entregables:
+## 8. Verificación y estado de entregas
 
-- repositorio Git;
-- documento de alcance confirmado;
-- variables de entorno de desarrollo;
-- proyecto Supabase y estrategia de ambientes;
-- decisiones pendientes cerradas.
+`npm run check` encadena lint, TypeScript, Vitest y build. Las pruebas locales cubren utilidades monetarias, cantidades, monedas, periodos, escáner, POS por peso, marca y respaldos. Los scripts de integración verifican escenarios contra Supabase y necesitan `.env`; los comandos están en el README.
 
-Criterio de salida: alcance, moneda, zona horaria inicial, reglas de descuento, formato de venta y política de imágenes aprobados.
+Los scripts SQL locales de peso, respaldos y precios usan PGlite en memoria,
+declarado como dependencia de desarrollo. `npm run test:pricing` y
+`npm run test:notices` ejecutan las verificaciones SQL de precios y avisos;
+estos scripts no forman parte de `check`.
 
-### Fase 1 — Base técnica y diseño
+`npm run test:team` verifica roles y permisos en PGlite: aislamiento entre negocios,
+ocultación de costos, ventas al contado/por peso/crédito, todas las versiones de
+confirmación, revocación, sesiones antiguas, restricciones de acceso y restauración.
+Usa usuarios y ventas sintéticos en memoria; no crea cuentas ni ventas remotas.
 
-- inicializar Next.js y dependencias;
-- configurar TypeScript, estilos, componentes, lint y pruebas;
-- definir tokens visuales y layouts responsive;
-- preparar CI;
-- configurar clientes Supabase para navegador y servidor.
+En la revisión del 9 de octubre de 2026:
 
-Criterio de salida: aplicación base ejecutándose, CI en verde y layouts de acceso, propietario y administrador disponibles.
+- TypeScript, lint y build terminaron correctamente tras implementar equipo.
+- Vitest pasó 67 pruebas en 20 suites, incluidas creación y permisos de vendedores, adaptación de respaldos, confirmaciones de avisos, selección masiva, revisiones y protección del registro de ventas, además de las rutas de instalación nativa y iOS/iPad. Los eventos de instalación y las acciones de equipo/avisos se simulan en estas pruebas; las reglas de datos se verifican con PGlite.
+- Pasaron las verificaciones SQL locales de precios, productos por peso y respaldos.
+- La migración de precios se aplicó al proyecto Supabase del entorno local. Los productos existentes permanecen en precio fijo y los totales históricos comprobados no cambiaron.
+- Se comprobaron las subsecciones de Configuración en el navegador local. Las pruebas SQL con datos de prueba se ejecutaron en memoria.
+- Las migraciones de notificaciones e índices se aplicaron al mismo Supabase. Sus pruebas SQL pasaron, la huella de respaldos se mantuvo y no se publicaron avisos de prueba a clientes. Se verificaron el menú del perfil y la bandeja local; el formulario administrativo se verificó mediante pruebas de componentes.
+- Las migraciones de equipo se aplicaron al mismo Supabase. `test:team` pasó; las comprobaciones de filas completas antes/después confirmaron 199 productos, 690 ventas y cinco perfiles previos sin cambios en sus datos originales. La huella de respaldos permanece compatible. No se crearon vendedores de prueba en remoto.
+- Se revisó Equipo con una sesión propietaria en el navegador local a 390 y 1.440 píxeles, sin desbordamiento horizontal. Se comprobaron cinco ventas históricas de la tienda de prueba, su filtro por autor y un comprobante; no se registraron ventas nuevas ni aparecieron errores de consola. El acceso real de una cuenta vendedora en navegador no se probó: sus permisos y operaciones se verificaron mediante pruebas SQL y de acciones.
+- La versión pública 1.1.0 se publicó el 9 de octubre de 2026 en `https://www.moniiapp.com`, mediante el despliegue de producción `dpl_DTHVXYciW67Qw9LvF2zj69cUy3dX`. La compilación remota y TypeScript pasaron; Vercel confirmó Ready y el dominio respondió HTTP 200 en `/login`. Se desplegaron los archivos locales, sin crear commit ni push. Esta comprobación de disponibilidad no sustituye una prueba autenticada de vendedores en producción.
 
-### Fase 2 — Datos, autenticación y permisos
+Las antiguas fases 0–5 ya no representan todo el alcance: dashboard/reportes, PWA, monedas, cobros, productos por peso y respaldos están implementados. La existencia de PWA y respaldos no permite declarar completada toda la antigua fase de lanzamiento.
 
-- crear migraciones y tipos;
-- configurar Auth sin registro público;
-- implementar perfiles, roles y middleware;
-- escribir políticas RLS;
-- crear seed local;
-- probar aislamiento multiempresa.
-
-Criterio de salida: administrador y propietario ingresan solo a sus áreas y un propietario no puede leer ni modificar otro negocio.
-
-### Fase 3 — Administración de negocios y usuarios
-
-- panel administrativo;
-- CRUD y activación de negocios;
-- configuración de identidad;
-- creación, edición, desactivación y restablecimiento de usuarios;
-- carga de logotipos;
-- auditoría administrativa.
-
-Criterio de salida: el administrador puede preparar un negocio y entregar una cuenta funcional sin registro público.
-
-### Fase 4 — Catálogo e inventario simple
-
-- categorías y métodos de pago;
-- CRUD de productos;
-- carga y optimización de fotografías;
-- existencia y umbral;
-- filtros y estados de disponibilidad;
-- auditoría de cambios manuales.
-
-Criterio de salida: el propietario mantiene su catálogo y stock actual desde cualquier tamaño de pantalla.
-
-### Fase 5 — Ventas transaccionales
-
-- interfaz de punto de venta;
-- carrito, cantidades y descuentos;
-- función transaccional de confirmación;
-- historial y detalle;
-- función de anulación;
-- manejo de concurrencia y errores.
-
-Criterio de salida: las ventas descuentan stock de manera atómica, no permiten sobreventa y las anulaciones restauran una sola vez.
-
-### Fase 6 — Dashboard y reportes
-
-- indicadores y gráficos;
-- filtros por fecha;
-- rankings de productos;
-- métricas por método de pago;
-- alertas y valor de inventario;
-- optimización de consultas.
-
-Criterio de salida: todas las métricas coinciden con casos de prueba contables conocidos.
-
-### Fase 7 — PWA, endurecimiento y lanzamiento
-
-- manifiesto, iconos y comportamiento instalable;
-- estados de carga/error y manejo de conexión;
-- pruebas E2E y responsive;
-- revisión de seguridad y accesibilidad;
-- configuración de producción;
-- copias de seguridad, monitoreo y procedimiento de recuperación;
-- despliegue y smoke test.
-
-Criterio de salida: versión de producción estable, instalable y verificada en móvil, tablet y escritorio.
-
-## 12. Orden recomendado de entregas
-
-Cada fase debe terminar en una versión demostrable:
-
-1. acceso y separación por roles;
-2. alta de negocio y propietario;
-3. catálogo e inventario;
-4. venta y anulación;
-5. métricas;
-6. PWA y producción.
-
-No se construirá el dashboard final antes de estabilizar las ventas, porque sus cifras dependen de ese modelo.
-
-## 13. Decisiones confirmadas para el MVP
-
-- Se permitirán varios propietarios por negocio.
-- El descuento será global por venta.
-- Cada venta utilizará un único método de pago.
-- El precio no podrá modificarse durante la venta.
-- Cada negocio utilizará una sola moneda.
-- El stock negativo estará prohibido.
-- Se permitirán productos con precio de costo cero.
-- Las fotografías aceptarán JPG, PNG y WebP, con un máximo de 5 MB.
-- El administrador principal podrá consultar los datos financieros.
-- La recuperación de acceso será gestionada por el administrador.
-- El número de venta será una secuencia por negocio con formato `V-000001`.
-- Los productos agotados no podrán venderse.
-- Una venta confirmada no se editará: deberá anularse y crearse nuevamente.
-
-## 14. Definición de terminado del MVP
-
-El MVP estará terminado cuando:
-
-- no exista registro público;
-- cada propietario esté aislado en su negocio;
-- el administrador gestione negocios y usuarios;
-- productos, categorías y métodos de pago funcionen;
-- el stock se edite manualmente y se actualice con ventas/anulaciones;
-- las operaciones críticas sean transaccionales y estén probadas;
-- reportes y ganancias coincidan con datos de control;
-- la interfaz sea utilizable en móvil, tablet y escritorio;
-- la aplicación sea instalable como PWA;
-- existan migraciones reproducibles, pruebas, CI, monitoreo y respaldo;
-- producción haya superado una prueba completa de punta a punta.
+El lanzamiento completo necesita evidencia del entorno de destino: migraciones aplicadas, pruebas de integración, revisión responsive/accesibilidad y recuperación verificada. Este documento no afirma que esas verificaciones de producción ya se realizaron. La documentación debe revisarse cuando cambien módulos, reglas, variables, rutas o migraciones.
