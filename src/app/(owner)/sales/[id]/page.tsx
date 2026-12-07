@@ -10,7 +10,7 @@ import { voidSale } from "@/features/sales/actions";
 import { getReceiptBusiness, getSale } from "@/features/sales/data";
 import { PrintReceiptButton } from "@/features/sales/print-receipt-button";
 import { formatMoney } from "@/lib/money";
-import { formatCurrencyAmount, roundConverted } from "@/features/currency/conversion";
+import { convertSaleEquivalent, formatCurrencyAmount } from "@/features/currency/conversion";
 
 export default async function SaleDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -24,13 +24,30 @@ export default async function SaleDetailPage({ params }: { params: Promise<{ id:
     timeZone: business.timezone,
   }).format(new Date(sale.sold_at));
   const money = (amount: number) => formatMoney(amount, business.currency_code);
-  const equivalents = (sale.sale_exchange_rates ?? []).map((rate) => ({
-    currency: rate.quote_currency,
-    amount: roundConverted(Number(sale.total), Number(rate.rate), Number(rate.rounding_increment)),
-    rate: Number(rate.rate),
-    source: rate.source,
-    effectiveDate: rate.effective_date,
-  }));
+  const conversionSale = {
+    total: Number(sale.total),
+    discount: Number(sale.discount),
+    lines: (sale.sale_items ?? []).map((item) => ({
+      unitPrice: Number(item.unit_price),
+      quantity: item.quantity,
+      saleUnit: item.sale_unit,
+      subtotal: Number(item.subtotal),
+    })),
+  };
+  const equivalents = (sale.sale_exchange_rates ?? []).map((snapshot) => {
+    const rate = {
+      currency: snapshot.quote_currency,
+      rate: Number(snapshot.rate),
+      increment: Number(snapshot.rounding_increment),
+    };
+    return {
+      currency: rate.currency,
+      amount: convertSaleEquivalent(conversionSale, rate, snapshot.rounding_strategy),
+      rate: rate.rate,
+      source: snapshot.source,
+      effectiveDate: snapshot.effective_date,
+    };
+  });
   const whatsappUrl = sale.customer_name && sale.customers?.phone
     ? invoiceWhatsappUrl({
         businessName: business.name,

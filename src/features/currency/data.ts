@@ -32,7 +32,7 @@ export async function getCurrencyDisplayConfig(): Promise<CurrencyDisplayConfig>
       effective_rate: effectiveRate({ automaticRate, manualRate, mode: setting.rate_mode, adjustmentPercent: Number(setting.adjustment_percent) }),
     } as BusinessCurrency;
   });
-  return { baseCurrency: business.currency_code, enabled: business.enable_multicurrency, currencies };
+  return { baseCurrency: business.currency_code, enabled: business.enable_multicurrency && business.currency_code === "USD", currencies };
 }
 
 export async function getGlobalExchangeRates(): Promise<GlobalExchangeRate[]> {

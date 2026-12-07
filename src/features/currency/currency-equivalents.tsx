@@ -1,12 +1,20 @@
-import { convertWithCurrency, formatCurrencyAmount } from "@/features/currency/conversion";
+import { activeConversionRates, convertUnitAmount, formatCurrencyAmount } from "@/features/currency/conversion";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 
-export function CurrencyEquivalents({ amount, config, className = "" }: { amount: number; config: CurrencyDisplayConfig; className?: string }) {
-  if (!config.enabled) return null;
-  const values = config.currencies
-    .filter((currency) => currency.is_enabled)
-    .map((currency) => ({ currency, amount: convertWithCurrency(amount, currency) }))
-    .filter((entry) => entry.amount !== null);
+type CurrencyEquivalentsProps = { className?: string } & (
+  { values: { currency: string; amount: number }[] } |
+  { amount: number; config: CurrencyDisplayConfig }
+);
+
+export function CurrencyEquivalents(props: CurrencyEquivalentsProps) {
+  const { className = "" } = props;
+  const values = "values" in props ? props.values : activeConversionRates(props.config)
+    .map((rate) => ({ currency: rate.currency, amount: convertUnitAmount(props.amount, rate) }));
   if (values.length === 0) return null;
-  return <span className={`flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted ${className}`}>{values.map(({ currency, amount: converted }) => <span key={currency.id}>{formatCurrencyAmount(converted!, currency.currency_code)}</span>)}</span>;
+
+  return (
+    <span className={`flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted ${className}`}>
+      {values.map(({ currency, amount }) => <span key={currency}>{formatCurrencyAmount(amount, currency)}</span>)}
+    </span>
+  );
 }

@@ -16,6 +16,7 @@ import { formatMoney } from "@/lib/money";
 import type { SaleCustomer } from "@/features/customers/types";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
+import { activeConversionRates, convertLineAmount, convertSaleEquivalent } from "@/features/currency/conversion";
 import { cn } from "@/lib/utils";
 import { BarcodeScanner, type BarcodeFeedback } from "@/features/sales/barcode-scanner";
 import { findProductByBarcode } from "@/features/sales/barcode";
@@ -64,16 +65,17 @@ export function PosForm({
         product.name.toLowerCase().includes(query.toLowerCase()) ||
         product.sku?.toLowerCase().includes(query.toLowerCase())),
   );
-  const subtotal = useMemo(
-    () =>
-      cart.reduce(
-        (sum, item) =>
-          sum + lineAmount(Number(item.product.sale_price), item.quantity, item.product.sale_unit),
-        0,
-      ),
-    [cart],
-  );
-  const total = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
+  const lines = useMemo(() => cart.map(({ product, quantity }) => {
+    const unitPrice = Number(product.sale_price);
+    return { product, unitPrice, quantity, saleUnit: product.sale_unit, subtotal: lineAmount(unitPrice, quantity, product.sale_unit) };
+  }), [cart]);
+  const subtotal = Math.round(lines.reduce((sum, line) => sum + line.subtotal, 0) * 100) / 100;
+  const total = Math.round(Math.max(0, subtotal - Math.max(0, discount)) * 100) / 100;
+  const rates = activeConversionRates(currencyConfig);
+  const equivalents = rates.map((rate) => ({
+    currency: rate.currency,
+    amount: convertSaleEquivalent({ lines, total, discount: Math.max(0, discount) }, rate, "item_ceil"),
+  }));
   const paymentTotal = payments.reduce(
     (sum, payment) => sum + payment.amount,
     0,
@@ -227,52 +229,62 @@ export function PosForm({
               Selecciona productos para comenzar.
             </p>
           ) : (
-            cart.map(({ product, quantity }) => (
-              <div className="rounded-xl bg-background p-3" key={product.id}>
-                <div className="flex justify-between gap-2">
-                  <p className="text-sm font-semibold">{product.name}</p>
-                  <button
-                    aria-label={`Quitar ${product.name}`}
-                    onClick={() => setQuantity(product, 0)}
-                    type="button"
-                  >
-                    <Trash2 className="size-4 text-red-600" />
-                  </button>
-                </div>
-                <div className="mt-3 flex items-center justify-between">
-                  {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
+            lines.map((line) => {
+              const { product, quantity } = line;
+              return (
+                <div className="rounded-xl bg-background p-3" key={product.id}>
+                  <div className="flex justify-between gap-2">
+                    <p className="text-sm font-semibold">{product.name}</p>
                     <button
-                      className="grid size-8 place-items-center rounded-lg border"
-                      onClick={() => setQuantity(product, quantity - 1)}
+                      aria-label={`Quitar ${product.name}`}
+                      onClick={() => setQuantity(product, 0)}
                       type="button"
                     >
-                      <Minus className="size-3" />
+                      <Trash2 className="size-4 text-red-600" />
                     </button>
-                    <span className="w-6 text-center text-sm font-bold">
-                      {quantity}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between">
+                    {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
+                      <button
+                        className="grid size-8 place-items-center rounded-lg border"
+                        onClick={() => setQuantity(product, quantity - 1)}
+                        type="button"
+                      >
+                        <Minus className="size-3" />
+                      </button>
+                      <span className="w-6 text-center text-sm font-bold">
+                        {quantity}
+                      </span>
+                      <button
+                        className="grid size-8 place-items-center rounded-lg border"
+                        onClick={() => setQuantity(product, quantity + 1)}
+                        type="button"
+                      >
+                        <Plus className="size-3" />
+                      </button>
+                    </div>}
+                    <span className="text-right">
+                      <span className="block text-sm font-semibold">{formatMoney(line.subtotal, currencyConfig.baseCurrency)}</span>
+                      <CurrencyEquivalents className="justify-end" values={rates.map((rate) => ({
+                        currency: rate.currency,
+                        amount: convertLineAmount(line, rate),
+                      }))} />
                     </span>
-                    <button
-                      className="grid size-8 place-items-center rounded-lg border"
-                      onClick={() => setQuantity(product, quantity + 1)}
-                      type="button"
-                    >
-                      <Plus className="size-3" />
-                    </button>
-                  </div>}
-                  <span className="text-right"><span className="block text-sm font-semibold">{formatMoney(lineAmount(Number(product.sale_price), quantity, product.sale_unit), currencyConfig.baseCurrency)}</span><CurrencyEquivalents amount={lineAmount(Number(product.sale_price), quantity, product.sale_unit)} className="justify-end" config={currencyConfig} /></span>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
         <input
           name="items"
           type="hidden"
           value={JSON.stringify(
-            cart.map((item) => ({
-              product_id: item.product.id,
-              quantity: item.quantity,
-              sale_unit: item.product.sale_unit,
+            lines.map(({ product, quantity, saleUnit, unitPrice }) => ({
+              product_id: product.id,
+              quantity,
+              sale_unit: saleUnit,
+              unit_price: unitPrice,
             })),
           )}
         />
@@ -283,6 +295,7 @@ export function PosForm({
           </div>
         )}
         <input name="sale_type" type="hidden" value={saleType} />
+        <input name="exchange_rates" type="hidden" value={JSON.stringify(rates)} />
         {saleType === "credit" && <div className="mt-4 grid gap-3"><label className="grid gap-1.5 text-sm font-semibold">Cliente<select className="h-11 rounded-xl border bg-surface px-3 text-foreground" name="customer_id" onChange={(event) => setSelectedCustomerId(event.target.value)} required value={selectedCustomerId}><option value="">Selecciona</option>{customers.filter((customer) => customer.is_active).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label><label className="grid gap-1.5 text-sm font-semibold">Fecha de vencimiento<input className="h-11 rounded-xl border px-3" min={new Date().toISOString().slice(0, 10)} name="due_date" required type="date" /></label></div>}
         {saleType === "cash" && <>{features.enable_customers ? <label className="mt-4 grid gap-1.5 text-sm font-semibold">Cliente <span className="font-normal text-muted">(opcional)</span><select className="h-11 rounded-xl border bg-surface px-3 text-foreground" name="customer_id" onChange={(event) => setSelectedCustomerId(event.target.value)} value={selectedCustomerId}><option value="">Venta sin cliente</option>{customers.filter((customer) => customer.is_active).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label> : <input name="customer_id" type="hidden" value="" />}<input name="due_date" type="hidden" value="" /></>}
         {selectedCustomer && selectedCustomer.overdue_count > 0 && <div aria-live="polite" className="mt-4 flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-100" role="alert"><AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" /><div><p className="text-sm font-bold">Cliente con cuenta vencida</p><p className="mt-1 text-xs leading-5">{selectedCustomer.name} tiene {selectedCustomer.overdue_count} {selectedCustomer.overdue_count === 1 ? "cuenta vencida" : "cuentas vencidas"} por {formatMoney(selectedCustomer.overdue_balance, currencyConfig.baseCurrency)}. Tenlo presente antes de confirmar la venta.</p></div></div>}
@@ -378,7 +391,7 @@ export function PosForm({
               max={subtotal}
               min="0"
               name="discount"
-              onChange={(event) => setDiscount(Number(event.target.value))}
+              onChange={(event) => setDiscount(event.target.valueAsNumber || 0)}
               step="0.01"
               type="number"
               value={discount}
@@ -408,12 +421,16 @@ export function PosForm({
             <span>Total</span>
             <span>{formatMoney(total, currencyConfig.baseCurrency)}</span>
           </div>
-          <CurrencyEquivalents amount={total} className="justify-end text-right" config={currencyConfig} />
+          <CurrencyEquivalents className="justify-end text-right" values={equivalents} />
           {payments.length > 1 && (
             <div className="flex justify-between text-xs">
               <span>Por asignar</span>
-              <span className={Math.abs(total - paymentTotal) < 0.005 ? "text-brand" : "text-red-600"}>
+              <span className={cn("text-right", Math.abs(total - paymentTotal) < 0.005 ? "text-brand" : "text-red-600")}>
                 {formatMoney(total - paymentTotal, currencyConfig.baseCurrency)}
+                {total > 0 && <CurrencyEquivalents className="justify-end" values={equivalents.map(({ currency, amount }) => ({
+                  currency,
+                  amount: amount * (total - paymentTotal) / total,
+                }))} />}
               </span>
             </div>
           )}

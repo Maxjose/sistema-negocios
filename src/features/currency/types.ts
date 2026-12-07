@@ -35,12 +35,15 @@ export type CurrencyDisplayConfig = {
   currencies: BusinessCurrency[];
 };
 
+export type RoundingStrategy = "total_nearest" | "item_ceil";
+
 export type SaleExchangeRate = {
   id: string;
   base_currency: string;
   quote_currency: string;
   rate: number;
   rounding_increment: number;
+  rounding_strategy: RoundingStrategy;
   source: string;
   effective_date: string | null;
 };

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { effectiveRate, roundConverted } from "@/features/currency/conversion";
+import { convertLineAmount, convertSaleEquivalent, convertUnitAmount, effectiveRate, formatCurrencyAmount, roundConverted } from "@/features/currency/conversion";
+import { invoiceWhatsappUrl } from "@/features/customers/whatsapp";
+
+const rate = { currency: "VES", rate: 100.6, increment: 1 };
+const units = (quantity: number) => ({ unitPrice: 1, quantity, saleUnit: "unit" as const, subtotal: quantity });
 
 describe("currency conversion", () => {
   it("applies the business adjustment only to automatic rates", () => {
@@ -10,5 +14,50 @@ describe("currency conversion", () => {
   it("rounds converted values using the configured increment", () => {
     expect(roundConverted(10, 3_912.34, 100)).toBe(39_100);
     expect(roundConverted(10, 761.22, 0.01)).toBe(7_612.2);
+  });
+});
+
+describe("sale exchange rounding", () => {
+  it.each([[1, 101], [2, 202], [4, 404]])("adds the rounded unit price for %i units", (quantity, expected) => {
+    const line = units(quantity);
+    expect(convertUnitAmount(line.unitPrice, rate)).toBe(101);
+    expect(convertLineAmount(line, rate)).toBe(expected);
+    expect(convertSaleEquivalent({ total: quantity, discount: 0, lines: [line] }, rate, "item_ceil")).toBe(expected);
+  });
+
+  it("combines distinct products and weighs portions before converting", () => {
+    const portion = { unitPrice: 10, quantity: 350, saleUnit: "weight" as const, subtotal: 3.5 };
+    expect(convertLineAmount(portion, rate)).toBe(353);
+    expect(convertSaleEquivalent({
+      total: 5,
+      discount: 0.5,
+      lines: [units(1), units(1), portion],
+    }, rate, "item_ceil")).toBe(504);
+  });
+
+  it("returns zero for a fully discounted sale", () => {
+    expect(convertSaleEquivalent({ total: 0, discount: 4, lines: [units(4)] }, rate, "item_ceil")).toBe(0);
+  });
+
+  it("rounds up without adding an increment to exact decimal multiples", () => {
+    expect(convertUnitAmount(0.1, { ...rate, rate: 0.2, increment: 0.01 })).toBe(0.02);
+    expect(convertUnitAmount(1, { ...rate, rate: 100.00000001 })).toBe(101);
+    expect(convertUnitAmount(0.01, { ...rate, rate: 100, increment: 0.25 })).toBe(1);
+  });
+
+  it("preserves the historic receipt and uses the receipt amount in WhatsApp", () => {
+    const sale = { total: 2, discount: 0, lines: [units(2)] };
+    const historical = convertSaleEquivalent(sale, rate, "total_nearest");
+    const current = convertSaleEquivalent(sale, rate, "item_ceil");
+    expect(historical).toBe(201);
+    expect(current).toBe(202);
+    for (const amount of [historical, current]) {
+      const url = new URL(invoiceWhatsappUrl({
+        businessName: "Negocio de prueba", currency: "USD", customerName: "Cliente de prueba",
+        date: "7 de diciembre", items: [], paymentMethod: "Efectivo", phone: "580000000000", saleNumber: 1,
+        total: sale.total, equivalents: [{ currency: "VES", amount }],
+      }));
+      expect(url.searchParams.get("text")).toContain(formatCurrencyAmount(amount, "VES"));
+    }
   });
 });

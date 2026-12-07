@@ -93,7 +93,13 @@ async function validateCompatibility(content: BackupContent) {
   const admin = createAdminClient();
   const { data: fingerprint, error } = await admin.rpc("backup_schema_fingerprint");
   check(error);
-  if (fingerprint !== content.snapshot.schema) throw new BackupError("La estructura de la base de datos cambió. Este respaldo requiere una adaptación antes de restaurarlo.");
+  let legacyRounding = false;
+  if (fingerprint !== content.snapshot.schema) {
+    const { data: previous, error: legacyError } = await admin.rpc("backup_schema_fingerprint", { p_exclude_rounding_strategy: true });
+    check(legacyError);
+    if (previous !== content.snapshot.schema) throw new BackupError("La estructura de la base de datos cambió. Este respaldo requiere una adaptación antes de restaurarlo.");
+    legacyRounding = true;
+  }
   for (let offset = 0; offset < content.snapshot.data.profiles.length; offset += 100) {
     const rows = content.snapshot.data.profiles.slice(offset, offset + 100);
     const { data, error: profileError } = await admin.from("profiles").select("id, role, business_id").in("id", rows.map((item) => String(item.id)));
@@ -104,6 +110,7 @@ async function validateCompatibility(content: BackupContent) {
       if (!current || current.role !== item.role || item.role === "owner" && current.business_id !== item.business_id) throw new BackupError("Un usuario del respaldo fue eliminado, reasignado o cambió de rol. Debes resolverlo antes de restaurar.");
     }
   }
+  return { fingerprint: fingerprint as string, legacyRounding };
 }
 function preview(record: StoredBackup, content: BackupContent): BackupPreview {
   return { id: record.id, scope: record.scope, captured_at: content.snapshot.captured_at,
@@ -170,7 +177,7 @@ export async function restoreBackup(actorId: string, id: string, confirmation: s
   const expected = record.scope === "platform" ? "RESTAURAR TODOS" : "RESTAURAR NEGOCIO";
   if (confirmation !== expected) throw new BackupError("Escribe la frase de confirmación exactamente.");
   const { content } = await readContent(record);
-  await validateCompatibility(content);
+  const compatibility = await validateCompatibility(content);
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("begin_backup_restore", { p_actor: actorId, p_business_id: record.business_id });
   check(error);
@@ -183,6 +190,10 @@ export async function restoreBackup(actorId: string, id: string, confirmation: s
     // overwrites the original files or alters references before SQL commits.
     const paths = new Map<string, string>();
     const staged = structuredClone(content.snapshot);
+    if (compatibility.legacyRounding) {
+      staged.schema = compatibility.fingerprint;
+      for (const rate of staged.data.sale_exchange_rates) rate.rounding_strategy = "total_nearest";
+    }
     for (const asset of content.assets) {
       ensureTime(deadline);
       const business = asset.path.split("/")[0];
