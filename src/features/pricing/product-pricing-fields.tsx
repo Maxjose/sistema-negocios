@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { formatMoney } from "@/lib/money";
+import { formatProductCost } from "@/features/catalog/measurement";
 import type { Product } from "@/features/catalog/types";
 import { markupPrice, MAX_MARKUP_PERCENT } from "./calculation";
 import type { PricingConfig, PricingMode } from "./types";
 
 export function ProductPricingFields({ product, config, byWeight }: { product?: Product; config: PricingConfig; byWeight: boolean }) {
+  const costDescriptionId = useId();
   const [mode, setMode] = useState<PricingMode>(product?.pricing_mode ?? "fixed");
-  const [cost, setCost] = useState(String(product?.cost_price ?? 0));
+  const [cost, setCost] = useState(formatProductCost(product?.cost_price ?? 0));
   const [fixedPrice, setFixedPrice] = useState(String(product?.sale_price ?? 0));
   const [percent, setPercent] = useState(String(product?.markup_percent ?? ""));
   const effectivePercent = mode === "global" ? config.globalMarkupPercent : percent.trim() ? Number(percent) : null;
@@ -17,7 +19,7 @@ export function ProductPricingFields({ product, config, byWeight }: { product?: 
 
   return (
     <>
-      <label><span className="text-sm font-semibold">Precio de costo{byWeight ? " por kilo" : ""}</span><input className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" min="0" max="999999999999.99" name="cost_price" onChange={(event) => setCost(event.target.value)} step="0.01" type="number" required value={cost} /></label>
+      <div><label><span className="text-sm font-semibold">Precio de costo{byWeight ? " por kilo" : ""}</span><input aria-describedby={costDescriptionId} className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" min="0" max="999999999999.9999" name="cost_price" onChange={(event) => setCost(event.target.value)} step="0.0001" type="number" required value={cost} /></label><p className="mt-1 text-xs text-muted" id={costDescriptionId}>Hasta 4 decimales, por ejemplo 0.237.</p></div>
       <label><span className="text-sm font-semibold">Cómo definir el precio</span><select className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" name="pricing_mode" onChange={(event) => setMode(event.target.value as PricingMode)} value={mode}><option value="fixed">Precio fijo</option><option value="individual">Porcentaje individual</option><option disabled={config.globalMarkupPercent === null} value="global">Porcentaje global{config.globalMarkupPercent === null ? " (sin configurar)" : ` (${config.globalMarkupPercent} %)`}</option></select></label>
       {mode === "fixed" ? (
         <label className="sm:col-span-2"><span className="text-sm font-semibold">Precio de venta{byWeight ? " por kilo" : ""}</span><input className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" min="0" max="999999999999.99" name="sale_price" onChange={(event) => setFixedPrice(event.target.value)} step="0.01" type="number" required value={fixedPrice} /></label>

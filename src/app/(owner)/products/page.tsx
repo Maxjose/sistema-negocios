@@ -1,4 +1,4 @@
-import { displayQuantity, formatQuantity } from "@/features/catalog/measurement";
+import { displayQuantity, formatProductCost, formatQuantity } from "@/features/catalog/measurement";
 import Link from "next/link";
 import { PackageOpen } from "lucide-react";
 import { CsvDownloadButton } from "@/components/ui/csv-download-button";
@@ -30,7 +30,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   });
   const exportRows = allProducts.map((product) => [
     product.name, product.sku, product.categories?.name ?? "", product.description,
-    Number(product.cost_price), Number(product.sale_price), displayQuantity(product.stock_quantity, product.sale_unit),
+    formatProductCost(product.cost_price), Number(product.sale_price), displayQuantity(product.stock_quantity, product.sale_unit),
     displayQuantity(product.low_stock_threshold, product.sale_unit), product.sale_unit === "weight" ? "peso" : "unidad", product.is_active ? "sí" : "no",
   ]);
 
