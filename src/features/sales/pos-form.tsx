@@ -17,6 +17,7 @@ import { formatMoney } from "@/lib/money";
 import type { SaleCustomer } from "@/features/customers/types";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
+import { activeConversionRates, convertLineAmount, convertSaleEquivalent } from "@/features/currency/conversion";
 import { cn } from "@/lib/utils";
 import { BarcodeScanner, type BarcodeFeedback } from "@/features/sales/barcode-scanner";
 import { findProductByBarcode } from "@/features/sales/barcode";
@@ -109,8 +110,17 @@ export function PosForm({
         product.name.toLowerCase().includes(query.toLowerCase()) ||
         product.sku?.toLowerCase().includes(query.toLowerCase())),
   );
-  const subtotal = cart.reduce((sum, item) => sum + lineAmount(Number(item.product.sale_price), item.quantity, item.product.sale_unit), 0);
-  const total = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
+  const lines = cart.map(({ product, quantity }) => {
+    const unitPrice = Number(product.sale_price);
+    return { product, unitPrice, quantity, saleUnit: product.sale_unit, subtotal: lineAmount(unitPrice, quantity, product.sale_unit) };
+  });
+  const subtotal = Math.round(lines.reduce((sum, line) => sum + line.subtotal, 0) * 100) / 100;
+  const total = Math.round(Math.max(0, subtotal - Math.max(0, discount)) * 100) / 100;
+  const rates = activeConversionRates(currencyConfig);
+  const equivalents = rates.map((rate) => ({
+    currency: rate.currency,
+    amount: convertSaleEquivalent({ lines, total, discount: Math.max(0, discount) }, rate, rate.currency === "VES" ? "item_ceil" : "total_nearest"),
+  }));
   const activeMethods = methods.filter((method) => method.is_active);
   const cashMethods = new Set(activeMethods.filter((method) => method.is_cash).map((method) => method.id));
   const cashRows = payments.filter((payment) => cashMethods.has(payment.payment_method_id));
@@ -333,57 +343,67 @@ export function PosForm({
               Selecciona productos para comenzar.
             </p>
           ) : (
-            cart.map(({ product, quantity }) => (
-              <div className="rounded-xl bg-background p-3" key={product.id}>
-                <div className="flex justify-between gap-2">
-                  <p className="text-sm font-semibold">{product.name}</p>
-                  <button
-                    aria-label={`Quitar ${product.name}`}
-                    onClick={() => setQuantity(product, 0)}
-                    type="button"
-                  >
-                    <Trash2 className="size-4 text-red-600" />
-                  </button>
-                </div>
-                {features.use_stock && quantity > product.stock_quantity && (
-                  <p className="mt-2 text-xs font-semibold text-red-600" role="alert">
-                    Quedan {formatQuantity(product.stock_quantity, product.sale_unit)}. Ajusta la cantidad.
-                  </p>
-                )}
-                <div className="mt-3 flex items-center justify-between">
-                  {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
+            lines.map((line) => {
+              const { product, quantity } = line;
+              return (
+                <div className="rounded-xl bg-background p-3" key={product.id}>
+                  <div className="flex justify-between gap-2">
+                    <p className="text-sm font-semibold">{product.name}</p>
                     <button
-                      className="grid size-8 place-items-center rounded-lg border"
-                      onClick={() => setQuantity(product, quantity - 1)}
+                      aria-label={`Quitar ${product.name}`}
+                      onClick={() => setQuantity(product, 0)}
                       type="button"
                     >
-                      <Minus className="size-3" />
+                      <Trash2 className="size-4 text-red-600" />
                     </button>
-                    <span className="w-6 text-center text-sm font-bold">
-                      {quantity}
+                  </div>
+                  {features.use_stock && quantity > product.stock_quantity && (
+                    <p className="mt-2 text-xs font-semibold text-red-600" role="alert">
+                      Quedan {formatQuantity(product.stock_quantity, product.sale_unit)}. Ajusta la cantidad.
+                    </p>
+                  )}
+                  <div className="mt-3 flex items-center justify-between">
+                    {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
+                      <button
+                        className="grid size-8 place-items-center rounded-lg border"
+                        onClick={() => setQuantity(product, quantity - 1)}
+                        type="button"
+                      >
+                        <Minus className="size-3" />
+                      </button>
+                      <span className="w-6 text-center text-sm font-bold">
+                        {quantity}
+                      </span>
+                      <button
+                        className="grid size-8 place-items-center rounded-lg border"
+                        onClick={() => setQuantity(product, quantity + 1)}
+                        type="button"
+                      >
+                        <Plus className="size-3" />
+                      </button>
+                    </div>}
+                    <span className="text-right">
+                      <span className="block text-sm font-semibold">{formatMoney(line.subtotal, currencyConfig.baseCurrency)}</span>
+                      <CurrencyEquivalents className="justify-end" values={rates.map((rate) => ({
+                        currency: rate.currency,
+                        amount: convertLineAmount(line, rate),
+                      }))} />
                     </span>
-                    <button
-                      className="grid size-8 place-items-center rounded-lg border"
-                      onClick={() => setQuantity(product, quantity + 1)}
-                      type="button"
-                    >
-                      <Plus className="size-3" />
-                    </button>
-                  </div>}
-                  <span className="text-right"><span className="block text-sm font-semibold">{formatMoney(lineAmount(Number(product.sale_price), quantity, product.sale_unit), currencyConfig.baseCurrency)}</span><CurrencyEquivalents amount={lineAmount(Number(product.sale_price), quantity, product.sale_unit)} className="justify-end" config={currencyConfig} /></span>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
         <input
           name="items"
           type="hidden"
           value={JSON.stringify(
-            cart.map((item) => ({
-              product_id: item.product.id,
-              quantity: item.quantity,
-              sale_unit: item.product.sale_unit,
+            lines.map(({ product, quantity, saleUnit, unitPrice }) => ({
+              product_id: product.id,
+              quantity,
+              sale_unit: saleUnit,
+              unit_price: unitPrice,
             })),
           )}
         />
@@ -394,6 +414,7 @@ export function PosForm({
           </div>
         )}
         <input name="sale_type" type="hidden" value={saleType} />
+        <input name="exchange_rates" type="hidden" value={JSON.stringify(rates)} />
         {showCustomer && <label className="mt-4 grid gap-1.5 text-sm font-semibold">
           Cliente {saleType === "cash" && <span className="font-normal text-muted">(opcional)</span>}
           <select className="h-11 rounded-xl border bg-surface px-3 text-foreground" name="customer_id"
@@ -510,7 +531,7 @@ export function PosForm({
             <span>Total</span>
             <span>{formatMoney(total, currencyConfig.baseCurrency)}</span>
           </div>
-          <CurrencyEquivalents amount={total} className="justify-end text-right" config={currencyConfig} />
+          <CurrencyEquivalents className="justify-end text-right" values={equivalents} />
           {saleType === "cash" && payments.length > 1 && (
             <div className="flex justify-between text-xs">
               <span>Por asignar</span>

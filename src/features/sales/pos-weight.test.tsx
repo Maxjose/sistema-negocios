@@ -18,7 +18,7 @@ describe("weighted cart", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Peso" }), { target: { value: "350" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Agregar" }));
-    expect(JSON.parse((container.querySelector('input[name="items"]') as HTMLInputElement).value)).toEqual([{ product_id: product.id, quantity: 350, sale_unit: "weight" }]);
+    expect(JSON.parse((container.querySelector('input[name="items"]') as HTMLInputElement).value)).toEqual([{ product_id: product.id, quantity: 350, sale_unit: "weight", unit_price: 10 }]);
     fireEvent.click(screen.getByRole("button", { name: /350 g · Editar/ }));
     fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "kg" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Peso" }), { target: { value: "1.2" } });
