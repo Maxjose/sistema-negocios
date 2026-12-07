@@ -9,6 +9,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { AccentTheme } from "@/features/catalog/types";
 import { quantityFromInput } from "@/features/catalog/measurement";
+import { productCostSchema } from "@/features/catalog/product-cost";
 
 export type CatalogState = { error?: string; success?: string };
 const accentSchema = z.enum(["default", "emerald", "blue", "violet", "rose", "amber", "cyan"]);
@@ -203,7 +204,7 @@ const productSchema = z.object({
   sku: z.string().trim().max(80).optional(),
   description: z.string().trim().max(1000).optional(),
   category_id: z.union([z.literal(""), z.uuid()]),
-  cost_price: z.coerce.number().min(0).max(999999999999),
+  cost_price: productCostSchema,
   sale_price: z.coerce.number().min(0).max(999999999999),
   stock_quantity: z.coerce.number().int().min(0),
   low_stock_threshold: z.coerce.number().int().min(0),
@@ -240,7 +241,9 @@ export async function createProduct(
 ): Promise<CatalogState> {
   const { profile, businessId, supabase } = await context();
   const parsed = productInput(formData);
-  if (!parsed.success) return { error: "Revisa precios, cantidades y campos obligatorios." };
+  if (!parsed.success) {
+    return { error: parsed.error.flatten().fieldErrors.cost_price?.[0] ?? "Revisa precios, cantidades y campos obligatorios." };
+  }
   const payload = { ...parsed.data, business_id: businessId, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null };
   const { data, error } = await supabase.from("products").insert(payload).select().single();
   if (error || !data) return { error: error?.message ?? "No se pudo crear." };
@@ -257,7 +260,9 @@ export async function updateProduct(
 ): Promise<CatalogState> {
   const { profile, businessId, supabase } = await context();
   const parsed = productInput(formData);
-  if (!parsed.success) return { error: "Revisa precios, cantidades y campos obligatorios." };
+  if (!parsed.success) {
+    return { error: parsed.error.flatten().fieldErrors.cost_price?.[0] ?? "Revisa precios, cantidades y campos obligatorios." };
+  }
   const { data: before } = await supabase.from("products").select().eq("id", id).single();
   if (!before) return { error: "El producto no existe." };
   if (before.sale_unit !== parsed.data.sale_unit) return { error: "El tipo de venta no se puede cambiar después de crear el producto. Crea otro producto para usar una medida diferente." };
@@ -365,7 +370,10 @@ export async function importProducts(_state: CatalogState, formData: FormData): 
       stock_quantity: stock, low_stock_threshold: threshold,
       is_active: "true",
     });
-    if (!parsed.success) return { error: `La fila ${index + 1} contiene datos inválidos.` };
+    if (!parsed.success) {
+      const costError = parsed.error.flatten().fieldErrors.cost_price?.[0];
+      return { error: costError ? `Fila ${index + 1}. ${costError}` : `La fila ${index + 1} contiene datos inválidos.` };
+    }
     payload.push({ ...parsed.data, business_id: businessId, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null });
   }
   const { error } = await supabase.from("products").insert(payload);

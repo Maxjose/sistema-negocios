@@ -33,7 +33,7 @@ export type Product = {
   sku: string | null;
   description: string | null;
   image_path: string | null;
-  cost_price: number;
+  cost_price: string | number;
   sale_price: number;
   stock_quantity: number;
   low_stock_threshold: number;

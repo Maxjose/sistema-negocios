@@ -22,3 +22,8 @@ export function formatQuantity(quantity: number, unit?: SaleUnit) {
 export function lineAmount(price: number, quantity: number, unit?: SaleUnit) {
   return Math.round(Math.round(price * 100) * quantity / (unit === "weight" ? 1000 : 1)) / 100;
 }
+
+export function formatProductCost(value: string | number) {
+  const text = String(value);
+  return text.includes(".") ? text.replace(/\.?0+$/, "") : text;
+}
