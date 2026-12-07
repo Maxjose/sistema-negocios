@@ -42,3 +42,13 @@ describe("team backup adaptation", () => {
     expect(() => upgradeTeamSnapshot(forged, schemas)).toThrow("anterior");
   });
 });
+
+it("adapta el respaldo anterior a presentaciones sin cambiar su regla en bolívares", () => {
+  const original = snapshot("d".repeat(32));
+  original.data.sale_exchange_rates.push({ rounding_strategy: "item_ceil" });
+  const upgraded = upgradeTeamSnapshot(original, { ...schemas, presentationPrevious: original.schema });
+  expect(upgraded.schema).toBe(schemas.current);
+  expect(upgraded.data.product_presentations).toEqual([]);
+  expect(upgraded.data.sale_exchange_rates).toEqual([{ rounding_strategy: "item_ceil" }]);
+  expect(original.schema).toBe("d".repeat(32));
+});

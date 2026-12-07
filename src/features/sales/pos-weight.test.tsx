@@ -132,3 +132,48 @@ it("marks an item when stock falls while a draft is open", async () => {
   await waitFor(() => expect(screen.getByText(/Quedan 0.*Ajusta la cantidad/)).toBeTruthy());
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(true);
 });
+
+describe("presentaciones de venta", () => {
+  const pack = { id: "00000000-0000-4000-8000-000000000020", name: "Caja", units_per_presentation: 20, sale_price: 4, barcode: "CAJA-20" };
+  const productWithPack = { ...unit, stock_quantity: 23, sale_price: 0.25, product_presentations: [pack] };
+
+  it("comparte existencia con las unidades y suma el redondeo por presentación", () => {
+    const config = {
+      baseCurrency: "USD", enabled: true,
+      currencies: [{
+        id: "VES", currency_code: "VES" as const, is_enabled: true, rate_mode: "manual" as const, manual_rate: 100.6,
+        adjustment_percent: 0, rounding_increment: 1, display_order: 0, automatic_rate: null,
+        automatic_source: null, automatic_effective_date: null, automatic_status: null, effective_rate: 100.6,
+      }],
+    };
+    const { container } = render(<PosForm {...cartProps} currencyConfig={config} products={[productWithPack]} />);
+    addCoffee();
+    let dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Cantidad"), { target: { value: "3" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Agregar" }));
+    addCoffee();
+    dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Presentación"), { target: { value: pack.id } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Agregar" }));
+    expect(screen.getByText("Café (Caja × 20)")).toBeTruthy();
+    expect(screen.getByText(/481,00/)).toBeTruthy();
+    expect(JSON.parse(container.querySelector<HTMLInputElement>('input[name="items"]')!.value)).toEqual([
+      { product_id: unit.id, quantity: 3, sale_unit: "unit", unit_price: 0.25 },
+      { product_id: unit.id, quantity: 1, sale_unit: "unit", unit_price: 4, presentation_id: pack.id, units_per_presentation: 20 },
+    ]);
+    addCoffee();
+    dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Agregar" }).disabled).toBe(true);
+  });
+
+  it("agrega la caja directamente al escanear su código", () => {
+    const { container } = render(<PosForm {...cartProps} features={{ ...props.features, enable_barcode_scanner: true }} products={[productWithPack]} />);
+    const search = screen.getByPlaceholderText(/Buscar producto/);
+    fireEvent.change(search, { target: { value: "caja-20" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(JSON.parse(container.querySelector<HTMLInputElement>('input[name="items"]')!.value)).toMatchObject([
+      { product_id: unit.id, quantity: 1, presentation_id: pack.id, units_per_presentation: 20 },
+    ]);
+  });
+});

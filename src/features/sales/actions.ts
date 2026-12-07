@@ -11,7 +11,11 @@ const saleSchema = z.object({
     quantity: z.number().int().positive().max(2_147_483_647),
     sale_unit: z.enum(["unit", "weight"]),
     unit_price: z.number().min(0).max(999_999_999_999.99),
-  })).min(1).max(100),
+    presentation_id: z.uuid().optional(),
+    units_per_presentation: z.number().int().min(2).max(2_147_483_647).optional(),
+  }).refine((item) => item.presentation_id
+    ? item.sale_unit === "unit" && item.units_per_presentation !== undefined
+    : item.units_per_presentation === undefined)).min(1).max(100),
   exchange_rates: z.array(z.object({
     currency: z.string().regex(/^[A-Z]{3}$/),
     rate: z.number().positive(),
@@ -81,6 +85,7 @@ export async function confirmSale(_state: SaleState, formData: FormData): Promis
     if (error.message.includes("SALE_PRICE_CHANGED")) return { error: "El precio de un producto cambió. Revisa el carrito antes de confirmar.", refreshCatalog: true };
     if (error.message.includes("SELLER_DISCOUNTS_DISABLED")) return { error: "El dueño no ha autorizado descuentos para tu cuenta." };
     if (error.message.includes("SELLER_CREDITS_DISABLED")) return { error: "El dueño no ha autorizado ventas a crédito para tu cuenta." };
+    if (error.message.includes("PRESENTATION_CHANGED")) return { error: "Una presentación cambió o ya no está disponible. Revisa el carrito.", refreshCatalog: true };
     if (error.message.includes("SALE_UNIT_CHANGED") || error.message.includes("PRODUCT_NOT_AVAILABLE")) {
       return { error: "Un producto cambió o ya no está disponible. Revisa el carrito.", refreshCatalog: true };
     }

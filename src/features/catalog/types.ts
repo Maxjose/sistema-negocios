@@ -27,7 +27,16 @@ export type BusinessFeatures = {
 
 export type AccentTheme = "default" | "emerald" | "blue" | "violet" | "rose" | "amber" | "cyan";
 
+export type ProductPresentation = {
+  id: string;
+  name: string;
+  units_per_presentation: number;
+  sale_price: number;
+  barcode: string | null;
+};
+
 export type Product = {
+  product_presentations?: ProductPresentation[];
   pricing_mode: import("@/features/pricing/types").PricingMode;
   markup_percent: number | null;
   sale_unit: import("./measurement").SaleUnit;

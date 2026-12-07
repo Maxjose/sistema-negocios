@@ -16,7 +16,7 @@ export function canonicalJson(value: unknown): string {
 }
 const uuid = z.uuid();
 const row = z.record(z.string(), z.unknown());
-const dataSchema = z.object(Object.fromEntries(BACKUP_TABLES.map((table) => [table, z.array(row).max(100000)])) as Record<typeof BACKUP_TABLES[number], z.ZodArray<typeof row>>).strict();
+const dataSchema = z.object(Object.fromEntries(BACKUP_TABLES.map((table) => [table, z.array(row).max(100000)])) as Record<typeof BACKUP_TABLES[number], z.ZodArray<typeof row>>).partial({ product_presentations: true }).strict();
 const contentSchema = z.object({
   format: z.literal("monii-backup"), version: z.literal(1), source_project: z.string().min(1).max(250),
   scope: z.enum(["business", "platform"]), business_id: uuid.nullable(),
@@ -40,7 +40,7 @@ export function validateRelations(content: BackupContent) {
   let totalRows = 0;
   for (const table of BACKUP_TABLES) {
     const map = new Map<string, BackupRow>();
-    for (const item of data[table]) {
+    for (const item of data[table] ?? []) {
       totalRows++;
       const id = String(item.id);
       if (!id || id === "undefined" || map.has(id)) throw new BackupError(`Identificadores inválidos o duplicados en ${table}.`);
@@ -59,8 +59,8 @@ export function validateRelations(content: BackupContent) {
     const parent = maps.get(table)!.get(String(item[field]));
     if (!parent || (table !== "profiles" || parent.role !== "super_admin") && parent.business_id !== businessId) throw new BackupError(`Relación inválida: ${field}.`);
   };
-  for (const table of ["profiles", "categories", "payment_methods", "customers", "products", "business_currencies", "sales", "receivables", "receivable_payments", "inventory_adjustments", "audit_logs"] as const) {
-    for (const item of data[table]) {
+  for (const table of ["profiles", "categories", "payment_methods", "customers", "products", "product_presentations", "business_currencies", "sales", "receivables", "receivable_payments", "inventory_adjustments", "audit_logs"] as const) {
+    for (const item of data[table] ?? []) {
       if (table === "profiles" && item.role === "super_admin" && item.business_id === null) continue;
       if (table === "audit_logs" && item.business_id === null && content.scope === "platform") continue;
       if (!businesses.has(String(item.business_id))) throw new BackupError(`Datos de otro negocio en ${table}.`);
@@ -68,6 +68,7 @@ export function validateRelations(content: BackupContent) {
   }
   for (const item of data.profiles) if (!["owner", "seller", "super_admin"].includes(String(item.role))) throw new BackupError("Rol inválido.");
   for (const item of data.products) relation(item, "category_id", "categories", item.business_id, true);
+  for (const item of data.product_presentations ?? []) relation(item, "product_id", "products", item.business_id);
   for (const item of data.sales) {
     relation(item, "created_by", "profiles", item.business_id);
     relation(item, "voided_by", "profiles", item.business_id, true);
@@ -142,5 +143,5 @@ export function decodeBackup(archive: Uint8Array, project: string, businessId: s
   return content;
 }
 export function backupCounts(data: BackupData) {
-  return Object.fromEntries(BACKUP_TABLES.map((table) => [table, data[table].length]));
+  return Object.fromEntries(BACKUP_TABLES.map((table) => [table, data[table]?.length ?? 0]));
 }

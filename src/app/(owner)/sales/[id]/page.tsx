@@ -37,12 +37,19 @@ export default async function SaleDetailPage({ params, searchParams }: {
       ? [{ id: payment.id, method: payment.payment_method_name, received: Number(payment.cash_received), change: Number(payment.change_given), currency: payment.cash_currency }]
       : [],
   );
+  const items = (sale.sale_items ?? []).map((item) => ({
+    ...item,
+    displayName: item.presentation_name && item.units_per_presentation
+      ? `${item.product_name} (${item.presentation_name} × ${item.units_per_presentation})`
+      : item.product_name,
+    displayQuantity: item.quantity / (item.units_per_presentation ?? 1),
+  }));
   const conversionSale = {
     total: Number(sale.total),
     discount: Number(sale.discount),
-    lines: (sale.sale_items ?? []).map((item) => ({
+    lines: items.map((item) => ({
       unitPrice: Number(item.unit_price),
-      quantity: item.quantity,
+      quantity: item.displayQuantity,
       saleUnit: item.sale_unit,
       subtotal: Number(item.subtotal),
     })),
@@ -67,9 +74,9 @@ export default async function SaleDetailPage({ params, searchParams }: {
         currency: business.currency_code,
         customerName: sale.customer_name,
         date: soldAt,
-        items: (sale.sale_items ?? []).map((item) => ({
-          name: item.product_name,
-          quantity: item.quantity,
+        items: items.map((item) => ({
+          name: item.displayName,
+          quantity: item.displayQuantity,
           sale_unit: item.sale_unit,
           subtotal: Number(item.subtotal),
         })),
@@ -142,10 +149,10 @@ export default async function SaleDetailPage({ params, searchParams }: {
               <tr><th className="pb-3">Producto</th><th className="pb-3 text-center">Cant.</th><th className="pb-3 text-right">Precio</th><th className="pb-3 text-right">Subtotal</th></tr>
             </thead>
             <tbody className="divide-y">
-              {sale.sale_items?.map((item) => (
+              {items.map((item) => (
                 <tr key={item.id}>
-                  <td className="py-3 pr-2 font-semibold">{item.product_name}{item.product_sku && <span className="block text-xs font-normal text-muted">SKU: {item.product_sku}</span>}</td>
-                  <td className="py-3 text-center">{formatQuantity(item.quantity, item.sale_unit)}</td>
+                  <td className="py-3 pr-2 font-semibold">{item.displayName}{item.product_sku && <span className="block text-xs font-normal text-muted">SKU: {item.product_sku}</span>}</td>
+                  <td className="py-3 text-center">{formatQuantity(item.displayQuantity, item.sale_unit)}</td>
                   <td className="py-3 text-right">{money(Number(item.unit_price))}{item.sale_unit === "weight" ? " / kg" : ""}</td>
                   <td className="py-3 text-right font-semibold">{money(Number(item.subtotal))}</td>
                 </tr>

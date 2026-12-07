@@ -45,6 +45,9 @@ export type SaleItem = {
   id: string;
   product_name: string;
   product_sku: string | null;
+  presentation_id?: string | null;
+  presentation_name?: string | null;
+  units_per_presentation?: number | null;
   quantity: number;
   unit_cost: number;
   unit_price: number;

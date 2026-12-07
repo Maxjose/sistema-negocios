@@ -243,6 +243,7 @@ function productInput(formData: FormData) {
 }
 
 function productWriteError(error: { code?: string; message: string }) {
+  if (error.message.includes("CATALOG_BARCODE_IN_USE")) return "Este código de barras ya está en uso en una presentación.";
   if (error.message.includes("GLOBAL_MARKUP_NOT_CONFIGURED")) return "Configura primero el porcentaje global en Configuración → Precios.";
   if (error.message.includes("INVALID_MARKUP")) return "Revisa el porcentaje de incremento sobre el costo.";
   if (error.code === "22003") return "El precio calculado supera el importe permitido. Reduce el costo o el porcentaje.";

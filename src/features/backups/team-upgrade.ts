@@ -2,10 +2,18 @@ import { BackupError } from "./format";
 import { upgradePricingSnapshot } from "./pricing-upgrade";
 import type { DatabaseSnapshot } from "./types";
 
-export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { current: string; previous: string | null; pricingLegacy: string | null; roundingPrevious?: string | null }) {
-  if (snapshot.schema === schemas.current) return snapshot;
+export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { current: string; previous: string | null; pricingLegacy: string | null; roundingPrevious?: string | null; presentationPrevious?: string | null }) {
+  if (snapshot.schema === schemas.current) {
+    if (schemas.presentationPrevious && !Array.isArray(snapshot.data.product_presentations)) {
+      throw new BackupError("Faltan las presentaciones en el respaldo.");
+    }
+    return snapshot;
+  }
+  if (snapshot.schema === schemas.presentationPrevious) {
+    return finishUpgrade(structuredClone(snapshot), schemas.current, true, false);
+  }
   if (snapshot.schema === schemas.roundingPrevious) {
-    return addRoundingStrategy(structuredClone(snapshot), schemas.current);
+    return finishUpgrade(structuredClone(snapshot), schemas.current, Boolean(schemas.presentationPrevious), true);
   }
   if (!schemas.previous || snapshot.schema !== schemas.previous && snapshot.schema !== schemas.pricingLegacy) throw new BackupError("La estructura del respaldo no es compatible con esta versión.");
   const upgraded = snapshot.schema === schemas.pricingLegacy
@@ -27,14 +35,21 @@ export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { curre
       throw new BackupError("El respaldo no corresponde a la estructura anterior de pagos.");
     }
   }
-  if (schemas.roundingPrevious) return addRoundingStrategy(upgraded, schemas.current);
-  upgraded.schema = schemas.current;
-  return upgraded;
+  return finishUpgrade(upgraded, schemas.current, Boolean(schemas.presentationPrevious), Boolean(schemas.roundingPrevious));
 }
 
-function addRoundingStrategy(snapshot: DatabaseSnapshot, fingerprint: string) {
-  for (const rate of snapshot.data.sale_exchange_rates) {
-    rate.rounding_strategy = "total_nearest";
+function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPresentations: boolean, addRounding: boolean) {
+  if (addPresentations) {
+    if ((snapshot.data.product_presentations?.length ?? 0) > 0) throw new BackupError("El respaldo no corresponde a la estructura anterior al uso de presentaciones.");
+    snapshot.data.product_presentations = [];
+    for (const item of snapshot.data.sale_items) {
+      if (item.presentation_id != null || item.presentation_name != null || item.units_per_presentation != null) {
+        throw new BackupError("El respaldo contiene presentaciones incompatibles con su versión.");
+      }
+    }
+  }
+  if (addRounding) {
+    for (const rate of snapshot.data.sale_exchange_rates) rate.rounding_strategy = "total_nearest";
   }
   snapshot.schema = fingerprint;
   return snapshot;

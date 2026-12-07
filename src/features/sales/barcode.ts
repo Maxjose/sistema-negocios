@@ -12,3 +12,15 @@ export function findProductByBarcode<T extends PosProduct>(products: T[], value:
     (product) => product.sku && normalizeBarcode(product.sku) === barcode,
   );
 }
+
+export function findSaleOptionByBarcode(products: PosProduct[], value: string) {
+  const barcode = normalizeBarcode(value);
+  if (!barcode) return undefined;
+  for (const product of products) {
+    if (!product.is_active) continue;
+    if (product.sku && normalizeBarcode(product.sku) === barcode) return { product, presentation: undefined };
+    const presentation = product.product_presentations?.find((option) =>
+      option.barcode && normalizeBarcode(option.barcode) === barcode);
+    if (presentation) return { product, presentation };
+  }
+}

@@ -5,12 +5,15 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, ChevronDown, ChevronUp, Grid2X2, List, Minus, Package, Plus, ShoppingCart, Trash2 } from "lucide-react";
 
 import { formatQuantity, lineAmount } from "@/features/catalog/measurement";
+import { PresentationDialog } from "@/features/sales/presentation-dialog";
+import { cartLineKey, getDraftProduct, maxBaseQuantity, presentationLabel, stockUsed } from "./pos-presentations";
 import { WeightDialog } from "@/features/sales/weight-dialog";
 import { Button } from "@/components/ui/button";
 import type {
   BusinessFeatures,
   PaymentMethod,
   PosProduct,
+  ProductPresentation,
 } from "@/features/catalog/types";
 import { confirmSale, type SaleState } from "@/features/sales/actions";
 import { formatMoney } from "@/lib/money";
@@ -20,7 +23,7 @@ import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
 import { activeConversionRates, convertLineAmount, convertSaleEquivalent } from "@/features/currency/conversion";
 import { cn } from "@/lib/utils";
 import { BarcodeScanner, type BarcodeFeedback } from "@/features/sales/barcode-scanner";
-import { findProductByBarcode } from "@/features/sales/barcode";
+import { findSaleOptionByBarcode } from "@/features/sales/barcode";
 import { playBarcodeSuccessSound, prepareBarcodeSuccessSound } from "@/features/sales/barcode-sound";
 
 import { cartSlots, createCartStore, emptyPayment, type CartDraft, type CartSlot } from "./cart-drafts";
@@ -58,6 +61,7 @@ export function PosForm({
   const { payments, customerId: selectedCustomerId } = draft;
   const discount = features.allow_discounts ? draft.discount : 0;
   const saleType = features.enable_credits ? draft.saleType : "cash";
+  const [presentationProductId, setPresentationProductId] = useState<string>();
   const [weightProduct, setWeightProduct] = useState<PosProduct | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
@@ -92,27 +96,26 @@ export function PosForm({
   }, initialState);
 
   const catalog = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
-  const cart = draft.items.flatMap((item) => {
-    const product = catalog.get(item.id);
-    return product?.is_active && product.sale_unit === item.saleUnit ? [{ product, quantity: item.quantity }] : [];
-  });
-  const unavailable = draft.items.filter(({ id, saleUnit }) => {
-    const product = catalog.get(id);
-    return !product?.is_active || product.sale_unit !== saleUnit;
-  });
-  const exceedsStock = features.use_stock && cart.some(({ product, quantity }) => quantity > product.stock_quantity);
-  const visible = products.filter(
-    (product) =>
-      product.is_active &&
-      (!features.use_stock || product.stock_quantity > 0) &&
-      (!category || product.categories?.name === category) &&
-      (!query ||
-        product.name.toLowerCase().includes(query.toLowerCase()) ||
-        product.sku?.toLowerCase().includes(query.toLowerCase())),
+  const presentationProduct = presentationProductId ? catalog.get(presentationProductId) : undefined;
+  const resolved = draft.items.map((item) => ({ item, line: getDraftProduct(catalog, item) }));
+  const cart = resolved.flatMap(({ line }) => line ? [line] : []);
+  const unavailable = resolved.flatMap(({ item, line }) => line ? [] : [item]);
+  const reserved = new Map<string, number>();
+  for (const { product, quantity, presentation } of cart) {
+    reserved.set(product.id, (reserved.get(product.id) ?? 0) + quantity * (presentation?.units_per_presentation ?? 1));
+  }
+  const exceedsStock = features.use_stock && cart.some(({ product }) => (reserved.get(product.id) ?? 0) > product.stock_quantity);
+  const search = query.trim().toLowerCase();
+  const visible = products.filter((product) =>
+    product.is_active &&
+    (!features.use_stock || product.stock_quantity > 0) &&
+    (!category || product.categories?.name === category) &&
+    (!search || product.name.toLowerCase().includes(search) || product.sku?.toLowerCase().includes(search) ||
+      product.product_presentations?.some((option) => option.name.toLowerCase().includes(search) || option.barcode?.toLowerCase().includes(search))),
   );
-  const lines = cart.map(({ product, quantity }) => {
-    const unitPrice = Number(product.sale_price);
-    return { product, unitPrice, quantity, saleUnit: product.sale_unit, subtotal: lineAmount(unitPrice, quantity, product.sale_unit) };
+  const lines = cart.map(({ product, quantity, presentation }) => {
+    const unitPrice = Number(presentation?.sale_price ?? product.sale_price);
+    return { product, presentation, unitPrice, quantity, saleUnit: product.sale_unit, subtotal: lineAmount(unitPrice, quantity, product.sale_unit) };
   });
   const subtotal = Math.round(lines.reduce((sum, line) => sum + line.subtotal, 0) * 100) / 100;
   const total = Math.round(Math.max(0, subtotal - Math.max(0, discount)) * 100) / 100;
@@ -154,6 +157,7 @@ export function PosForm({
   function selectCart(slot: CartSlot) {
     if (checkoutLock.current || active === slot) return;
     setWeightProduct(null);
+    setPresentationProductId(undefined);
     setShowClearDialog(false);
     setBarcodeFeedback(null);
     store.select(slot);
@@ -173,46 +177,58 @@ export function PosForm({
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
-  const setQuantity = useCallback((product: PosProduct, quantity: number) => {
-    if (checkoutLock.current || !Number.isSafeInteger(quantity) || quantity > 2_147_483_647) return false;
-    const current = store.getSnapshot();
-    const draft = current.drafts[current.active];
-    const existing = draft.items.find((item) => item.id === product.id);
-    if (features.use_stock && quantity > product.stock_quantity && (!existing || quantity >= existing.quantity)) return false;
-    if (!existing && draft.items.length >= 100) return false;
-    const updated = { id: product.id, name: product.name, saleUnit: product.sale_unit, quantity };
+  const setQuantity = useCallback((product: PosProduct, quantity: number, presentation?: ProductPresentation) => {
+    const factor = presentation?.units_per_presentation ?? 1;
+    if (checkoutLock.current || !Number.isSafeInteger(quantity) || quantity * factor > maxBaseQuantity) return false;
+    const key = cartLineKey(product.id, presentation?.id);
+    const matches = (item: CartDraft["items"][number]) => cartLineKey(item.id, item.presentationId) === key;
+    const { active, drafts } = store.getSnapshot();
+    const currentItems = drafts[active].items;
+    const existing = currentItems.find(matches);
+    if (quantity > 0 && existing && existing.unitsPerPresentation !== presentation?.units_per_presentation) return false;
+    if (features.use_stock && stockUsed(currentItems, product.id, key) + quantity * factor > product.stock_quantity &&
+      quantity > 0 && (!existing || quantity >= existing.quantity)) return false;
+    if (!existing && currentItems.length >= 100) return false;
+    const updated = {
+      id: product.id, name: presentation ? `${product.name} (${presentationLabel(presentation)})` : product.name,
+      saleUnit: product.sale_unit, quantity, presentationId: presentation?.id,
+      unitsPerPresentation: presentation?.units_per_presentation,
+    };
     store.update((value) => ({
       ...value,
-      items: quantity <= 0 ? value.items.filter((item) => item.id !== product.id)
-        : existing ? value.items.map((item) => item.id === product.id ? updated : item)
+      items: quantity <= 0 ? value.items.filter((item) => !matches(item))
+        : existing ? value.items.map((item) => matches(item) ? updated : item)
           : [...value.items, updated],
     }));
     return true;
   }, [features.use_stock, store]);
+  const addQuantity = useCallback((product: PosProduct, quantity: number, presentation?: ProductPresentation) => {
+    const { active, drafts } = store.getSnapshot();
+    const current = drafts[active].items.find((item) => item.id === product.id && item.presentationId === presentation?.id);
+    return setQuantity(product, (current?.quantity ?? 0) + quantity, presentation);
+  }, [setQuantity, store]);
   const addProductByBarcode = useCallback((code: string) => {
     if (checkoutLock.current) return false;
-    const product = findProductByBarcode(products, code);
-    if (!product || !product.is_active) {
+    const scanned = findSaleOptionByBarcode(products, code);
+    if (!scanned) {
       setBarcodeFeedback({ kind: "error", message: `No hay un producto activo con el código ${code.trim()}.` });
       return false;
     }
-
+    const { product, presentation } = scanned;
     if (product.sale_unit === "weight") {
       setWeightProduct(product);
       setBarcodeFeedback({ kind: "success", message: `Introduce el peso de ${product.name}.` });
       return true;
     }
-    const workspace = store.getSnapshot();
-    const current = workspace.drafts[workspace.active].items.find((item) => item.id === product.id && item.saleUnit === product.sale_unit)?.quantity ?? 0;
-    if (!setQuantity(product, current + 1)) {
-      setBarcodeFeedback({ kind: "error", message: `No se pudo agregar otra unidad de ${product.name}. Revisa la existencia y el carrito.` });
+    const name = presentation ? `${product.name} (${presentationLabel(presentation)})` : product.name;
+    if (!addQuantity(product, 1, presentation)) {
+      setBarcodeFeedback({ kind: "error", message: `No se pudo agregar ${name}. Revisa la existencia y el carrito.` });
       return false;
     }
-
-    setBarcodeFeedback({ kind: "success", message: `${product.name} agregado al carrito.` });
+    setBarcodeFeedback({ kind: "success", message: `${name} agregado al carrito.` });
     void playBarcodeSuccessSound();
     return true;
-  }, [products, setQuantity, store]);
+  }, [products, addQuantity]);
 
   return (
     <form method="post" onSubmit={(event) => {
@@ -238,7 +254,7 @@ export function PosForm({
             className="h-12 min-w-0 flex-1 rounded-xl border bg-surface px-4"
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && features.enable_barcode_scanner && findProductByBarcode(products, query)) {
+              if (event.key === "Enter" && features.enable_barcode_scanner && findSaleOptionByBarcode(products, query)) {
                 event.preventDefault();
                 addProductByBarcode(query);
                 setQuery("");
@@ -270,16 +286,21 @@ export function PosForm({
         </div>
         <div className={cn("mt-4 grid gap-3", catalogView === "grid" ? "grid-cols-2 sm:grid-cols-2 lg:grid-cols-3" : "grid-cols-1")}>
           {visible.map((product) => {
-            const item = cart.find((entry) => entry.product.id === product.id);
+            const hasPresentations = Boolean(product.product_presentations?.length);
             return (
               <button
                 className={cn("min-w-0 rounded-2xl border bg-surface text-left transition hover:border-brand", catalogView === "grid" ? "p-3 sm:p-4" : "flex items-center justify-between gap-4 p-4")}
                 key={product.id}
-                onClick={() => product.sale_unit === "weight" ? setWeightProduct(product) : setQuantity(product, (item?.quantity ?? 0) + 1)}
+                onClick={() => {
+                  if (product.sale_unit === "weight") setWeightProduct(product);
+                  else if (hasPresentations) setPresentationProductId(product.id);
+                  else addQuantity(product, 1);
+                }}
                 type="button"
               >
                 <span className="min-w-0">
                   <span className="block truncate font-semibold">{product.name}</span>
+                  {hasPresentations && <span className="block text-xs text-muted">Unidades y presentaciones</span>}
                   {features.use_stock && <span className="mt-1 block text-xs text-muted">{formatQuantity(product.stock_quantity, product.sale_unit)} disponibles</span>}
                 </span>
                 <span className={cn("block", catalogView === "grid" ? "mt-4" : "shrink-0 text-right")}>
@@ -332,10 +353,10 @@ export function PosForm({
         </div>
         <div className="mt-4 space-y-3">
           {unavailable.map((item) => (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm" key={item.id}>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 p-3 text-sm" key={cartLineKey(item.id, item.presentationId)}>
               <span>{item.name} cambió o ya no está disponible.</span>
               <button className="font-semibold text-brand" type="button"
-                onClick={() => updateDraft({ items: draft.items.filter((entry) => entry.id !== item.id) })}>Quitar</button>
+                onClick={() => updateDraft({ items: draft.items.filter((entry) => entry !== item) })}>Quitar</button>
             </div>
           ))}
           {cart.length === 0 ? (
@@ -344,20 +365,21 @@ export function PosForm({
             </p>
           ) : (
             lines.map((line) => {
-              const { product, quantity } = line;
+              const { product, quantity, presentation } = line;
+              const displayName = presentation ? `${product.name} (${presentationLabel(presentation)})` : product.name;
               return (
-                <div className="rounded-xl bg-background p-3" key={product.id}>
+                <div className="rounded-xl bg-background p-3" key={cartLineKey(product.id, presentation?.id)}>
                   <div className="flex justify-between gap-2">
-                    <p className="text-sm font-semibold">{product.name}</p>
+                    <p className="text-sm font-semibold">{displayName}</p>
                     <button
-                      aria-label={`Quitar ${product.name}`}
-                      onClick={() => setQuantity(product, 0)}
+                      aria-label={`Quitar ${displayName}`}
+                      onClick={() => setQuantity(product, 0, presentation)}
                       type="button"
                     >
                       <Trash2 className="size-4 text-red-600" />
                     </button>
                   </div>
-                  {features.use_stock && quantity > product.stock_quantity && (
+                  {features.use_stock && (reserved.get(product.id) ?? 0) > product.stock_quantity && (
                     <p className="mt-2 text-xs font-semibold text-red-600" role="alert">
                       Quedan {formatQuantity(product.stock_quantity, product.sale_unit)}. Ajusta la cantidad.
                     </p>
@@ -366,7 +388,7 @@ export function PosForm({
                     {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
                       <button
                         className="grid size-8 place-items-center rounded-lg border"
-                        onClick={() => setQuantity(product, quantity - 1)}
+                        onClick={() => setQuantity(product, quantity - 1, presentation)}
                         type="button"
                       >
                         <Minus className="size-3" />
@@ -376,7 +398,7 @@ export function PosForm({
                       </span>
                       <button
                         className="grid size-8 place-items-center rounded-lg border"
-                        onClick={() => setQuantity(product, quantity + 1)}
+                        onClick={() => setQuantity(product, quantity + 1, presentation)}
                         type="button"
                       >
                         <Plus className="size-3" />
@@ -399,11 +421,13 @@ export function PosForm({
           name="items"
           type="hidden"
           value={JSON.stringify(
-            lines.map(({ product, quantity, saleUnit, unitPrice }) => ({
+            lines.map(({ product, quantity, saleUnit, unitPrice, presentation }) => ({
               product_id: product.id,
               quantity,
               sale_unit: saleUnit,
               unit_price: unitPrice,
+              presentation_id: presentation?.id,
+              units_per_presentation: presentation?.units_per_presentation,
             })),
           )}
         />
@@ -561,6 +585,18 @@ export function PosForm({
         </Button>
         </div>
       </aside>
+      {presentationProduct && <PresentationDialog
+        key={presentationProduct.id}
+        product={presentationProduct}
+        availableUnits={features.use_stock ? Math.max(0, presentationProduct.stock_quantity - stockUsed(draft.items, presentationProduct.id)) : null}
+        config={currencyConfig}
+        onClose={() => setPresentationProductId(undefined)}
+        onConfirm={(quantity, presentation) => {
+          const added = addQuantity(presentationProduct, quantity, presentation);
+          if (added) setPresentationProductId(undefined);
+          return added;
+        }}
+      />}
       {weightProduct && <WeightDialog config={currencyConfig} current={cart.find((item) => item.product.id === weightProduct.id)?.quantity ?? 0} onClose={() => setWeightProduct(null)} onConfirm={(grams) => { setQuantity(weightProduct, grams); setWeightProduct(null); void playBarcodeSuccessSound(); }} product={weightProduct} useStock={features.use_stock} />}
       {showClearDialog && (
         <div aria-labelledby="clear-cart-title" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog">

@@ -65,3 +65,19 @@ describe("backup archives", () => {
     expect(() => validateRelations(content)).toThrow("globales");
   });
 });
+
+it("mantiene el archivo anterior a las presentaciones y valida las presentaciones nuevas", () => {
+  const original = fixture();
+  const { product_presentations: _presentations, ...legacyData } = original.snapshot.data;
+  expect(_presentations).toEqual([]);
+  const content = { ...original, snapshot: { ...original.snapshot, data: legacyData } };
+  const archive = gzipSync(JSON.stringify({ content, checksum: sha256(canonicalJson(content)) }));
+  expect(decodeBackup(archive, original.source_project, business)).toEqual(content);
+
+  original.snapshot.data.product_presentations.push({
+    id: "00000000-0000-4000-8000-000000000006", business_id: business, product_id: product, units_per_presentation: 20,
+  });
+  expect(decodeBackup(encodeBackup(original), original.source_project, business)).toEqual(original);
+  original.snapshot.data.product_presentations[0].product_id = owner;
+  expect(() => encodeBackup(original)).toThrow("Relación inválida");
+});

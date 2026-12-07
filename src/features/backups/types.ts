@@ -1,5 +1,5 @@
 export const BACKUP_TABLES = [
-  "businesses", "profiles", "categories", "payment_methods", "customers", "products",
+  "businesses", "profiles", "categories", "payment_methods", "customers", "products", "product_presentations",
   "business_currencies", "sales", "sale_items", "sale_payments", "sale_exchange_rates",
   "receivables", "receivable_payments", "inventory_adjustments", "audit_logs",
   "exchange_rates", "platform_settings",
