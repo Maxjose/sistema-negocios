@@ -15,6 +15,23 @@ type AppRelease = {
 // Versiones públicas, de más reciente a más antigua. Guía: docs/RELEASES.md.
 export const APP_RELEASES: readonly AppRelease[] = [
   {
+    version: "1.4.0",
+    date: "2026-12-07",
+    summary: "Vende por unidad o por empaque y lleva un solo inventario para cada producto.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Venta por unidad y por empaque",
+        description: "Agrega cajas, paquetes u otras presentaciones a un producto. Cada empaque tiene su propio precio fijo y puede tener su propio código de barras. Todas las ventas descuentan unidades del mismo inventario.",
+      },
+      {
+        kind: "feature",
+        title: "Reposición por unidad o por empaque",
+        description: "Agrega existencias en unidades sueltas o en empaques. Monii convierte los empaques a unidades y actualiza el inventario del producto.",
+      },
+    ],
+  },
+  {
     version: "1.3.0",
     date: "2026-12-07",
     summary: "Registra costos con más precisión, elimina productos sin historial y cobra en bolívares con un redondeo consistente.",
