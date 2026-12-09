@@ -18,8 +18,9 @@ function stockLabel(stock: number, threshold: number) {
   return { text: "Disponible", className: "bg-accent text-brand-strong" };
 }
 
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; stock?: string }> }) {
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; stock?: string; active?: string }> }) {
   const filters = await searchParams;
+  const activeOnly = filters.active === "1";
   const query = filters.q?.trim().toLowerCase() ?? "";
   const [allProducts, features, categories, currencyConfig, pricingConfig] = await Promise.all([getProducts(), getBusinessFeatures(), getCategories(), getCurrencyDisplayConfig(), getPricingConfig()]);
   const products = allProducts.filter((product) => {
@@ -28,7 +29,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       (filters.stock === "available" && product.stock_quantity > product.low_stock_threshold) ||
       (filters.stock === "low" && product.stock_quantity > 0 && product.stock_quantity <= product.low_stock_threshold) ||
       (filters.stock === "out" && product.stock_quantity === 0);
-    return matchesQuery && matchesStock;
+    return matchesQuery && matchesStock && (!activeOnly || product.is_active);
   });
   const exportRows = allProducts.map((product) => [
     product.name, product.sku, product.categories?.name ?? "", product.description,
@@ -48,10 +49,16 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         </div>
       </div>
       <form className={`mt-6 grid gap-3 rounded-2xl border bg-surface p-4 ${features.use_stock ? "sm:grid-cols-[1fr_12rem_auto]" : "sm:grid-cols-[1fr_auto]"}`}>
+        {activeOnly && <input name="active" type="hidden" value="1" />}
         <input className="h-11 rounded-xl border px-3" defaultValue={filters.q} name="q" placeholder="Buscar por nombre, SKU o código" />
         {features.use_stock && <select className="h-11 rounded-xl border px-3" defaultValue={filters.stock ?? ""} name="stock"><option value="">Todo el inventario</option><option value="available">Disponibles</option><option value="low">Pocas unidades</option><option value="out">Agotados</option></select>}
         <button className="rounded-xl bg-brand px-4 text-sm font-semibold text-white" type="submit">Filtrar</button>
       </form>
+      {activeOnly && (
+        <p className="mt-3 text-sm text-muted">
+          Solo productos activos. <Link className="font-semibold text-brand" href="/products">Ver todo el catálogo</Link>
+        </p>
+      )}
       {products.length === 0 ? (
         <section className="mt-7 rounded-2xl border border-dashed bg-surface p-12 text-center"><PackageOpen className="mx-auto size-8 text-muted" /><h3 className="mt-4 font-bold">Aún no hay productos</h3><p className="mt-2 text-sm text-muted">Agrega el primero o importa un archivo CSV.</p></section>
       ) : (

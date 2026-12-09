@@ -3,20 +3,21 @@ import { fractionalMeasure } from "@/features/catalog/measurement";
 import { formatMoney } from "@/lib/money";
 import type { BusinessReport } from "@/features/reports/types";
 
-function change(current: number, previous: number) {
+function change(current: number, previous: number, daily = false) {
+  if (daily && previous === 0 && current !== 0) return null;
   if (previous === 0) return current === 0 ? 0 : 100;
   return ((current - previous) / Math.abs(previous)) * 100;
 }
 
-export function ReportView({ report, previous, compact = false, detailed = false, useStock = true }: { report: BusinessReport; previous: BusinessReport; compact?: boolean; detailed?: boolean; useStock?: boolean }) {
+export function ReportView({ report, previous, compact = false, daily = false, detailed = false, useStock = true }: { report: BusinessReport; previous: BusinessReport; compact?: boolean; daily?: boolean; detailed?: boolean; useStock?: boolean }) {
   const currency = report.currency;
   const margin = Number(report.summary.total_sales) > 0 ? Number(report.summary.gross_profit) / Number(report.summary.total_sales) * 100 : 0;
   const liters = Number(report.summary.volume_sold_l ?? 0);
   const previousLiters = Number(previous.summary.volume_sold_l ?? 0);
   const cards = [
-    { label: "Total vendido", value: formatMoney(Number(report.summary.total_sales), currency), delta: change(Number(report.summary.total_sales), Number(previous.summary.total_sales)), icon: CircleDollarSign },
-    { label: "Ganancia bruta", value: formatMoney(Number(report.summary.gross_profit), currency), delta: change(Number(report.summary.gross_profit), Number(previous.summary.gross_profit)), icon: TrendingUp },
-    { label: "Ventas", value: String(report.summary.sale_count), delta: change(report.summary.sale_count, previous.summary.sale_count), icon: ReceiptText },
+    { label: "Total vendido", value: formatMoney(Number(report.summary.total_sales), currency), delta: change(Number(report.summary.total_sales), Number(previous.summary.total_sales), daily), icon: CircleDollarSign },
+    { label: "Ganancia bruta", value: formatMoney(Number(report.summary.gross_profit), currency), delta: change(Number(report.summary.gross_profit), Number(previous.summary.gross_profit), daily), icon: TrendingUp },
+    { label: "Ventas", value: String(report.summary.sale_count), delta: change(report.summary.sale_count, previous.summary.sale_count, daily), icon: ReceiptText },
     { label: "Ticket promedio", value: formatMoney(Number(report.summary.average_ticket), currency), delta: change(Number(report.summary.average_ticket), Number(previous.summary.average_ticket)), icon: WalletCards },
     { label: "Unidades vendidas", value: String(report.summary.units_sold), delta: change(report.summary.units_sold, previous.summary.units_sold), icon: ShoppingBasket },
     { label: "Kilos vendidos", value: `${Number(report.summary.weight_sold_kg ?? 0).toLocaleString("es-VE", { maximumFractionDigits: 3 })} kg`, delta: change(Number(report.summary.weight_sold_kg ?? 0), Number(previous.summary.weight_sold_kg ?? 0)), icon: ShoppingBasket },
@@ -26,7 +27,25 @@ export function ReportView({ report, previous, compact = false, detailed = false
     ...(useStock ? [{ label: "Stock bajo", value: String(report.inventory.low_stock), icon: Boxes }] : []),
   ];
   const visibleCards = compact ? cards.slice(0, 3) : cards;
-  const cardGrid = <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{visibleCards.map(({ label, value, delta, icon: Icon }) => <article className="rounded-2xl border bg-surface p-5" key={label}><Icon className="size-5 text-brand" /><p className="mt-4 text-sm text-muted">{label}</p><div className="mt-1 flex items-end justify-between gap-2"><p className="text-2xl font-bold">{value}</p>{delta !== undefined && <span className={delta >= 0 ? "text-xs font-semibold text-brand" : "text-xs font-semibold text-red-700"}>{delta >= 0 ? "+" : ""}{delta.toFixed(0)}%</span>}</div></article>)}</section>;
+  const cardGrid = (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {visibleCards.map(({ label, value, delta, icon: Icon }) => (
+        <article className="rounded-2xl border bg-surface p-5" key={label}>
+          <Icon aria-hidden="true" className="size-5 text-brand" />
+          <p className="mt-4 text-sm text-muted">{label}</p>
+          <div className="mt-1 flex items-end justify-between gap-2">
+            <p className="text-2xl font-bold">{value}</p>
+            {delta === null && <span className="text-right text-xs text-muted">Sin base ayer</span>}
+            {typeof delta === "number" && (
+              <span className={delta >= 0 ? "text-right text-xs font-semibold text-brand" : "text-right text-xs font-semibold text-red-700"}>
+                {delta >= 0 ? "+" : ""}{delta.toFixed(0)}%{daily && " vs. ayer"}
+              </span>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
   if (compact) return cardGrid;
   const maxDaily = Math.max(1, ...report.daily.map((item) => Number(item.sales)));
   const paymentTotal = Math.max(1, ...report.payment_methods.map((item) => Number(item.total)));

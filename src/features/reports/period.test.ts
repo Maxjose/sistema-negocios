@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { resolveSalesPeriod, salesPeriodUtcBounds } from "./period";
+import { resolvePeriod, resolveSalesPeriod, salesPeriodUtcBounds } from "./period";
+
+describe("resolvePeriod", () => {
+  const now = new Date("2026-09-01T04:30:00Z");
+
+  it("compares today with yesterday in the business time zone", () => {
+    expect(resolvePeriod({}, { defaultPeriod: "today", timeZone: "America/Bogota", now })).toEqual({
+      period: "today", from: "2026-08-31", to: "2026-08-31",
+      previousFrom: "2026-08-30", previousTo: "2026-08-30",
+    });
+  });
+
+  it("keeps the monthly default for reports", () => {
+    expect(resolvePeriod({}, { now })).toMatchObject({
+      period: "month", from: "2026-09-01", to: "2026-09-01",
+    });
+  });
+});
 
 describe("resolveSalesPeriod", () => {
   const now = new Date("2026-09-14T15:00:00Z");

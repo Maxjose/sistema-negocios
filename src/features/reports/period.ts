@@ -3,13 +3,18 @@ export type SalesPeriodKey = "today" | "yesterday" | "week" | "month" | "custom"
 const iso = (date: Date) => date.toISOString().slice(0, 10);
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86400000);
 
-export function resolvePeriod(input: { period?: string; from?: string; to?: string }) {
-  const todayText = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Caracas",
-    year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(new Date());
-  const today = new Date(`${todayText}T12:00:00Z`);
-  const period: PeriodKey = ["today", "week", "month", "custom"].includes(input.period ?? "") ? input.period as PeriodKey : "month";
+export function resolvePeriod(
+  input: { period?: string; from?: string; to?: string },
+  { defaultPeriod = "month", timeZone = "America/Caracas", now = new Date() }: {
+    defaultPeriod?: PeriodKey;
+    timeZone?: string;
+    now?: Date;
+  } = {},
+) {
+  const today = dateAtNoon(localDateInTimeZone(now, timeZone));
+  const period: PeriodKey = ["today", "week", "month", "custom"].includes(input.period ?? "")
+    ? input.period as PeriodKey
+    : defaultPeriod;
   let from: Date; let to = today;
   if (period === "today") from = today;
   else if (period === "week") from = addDays(today, -6);
