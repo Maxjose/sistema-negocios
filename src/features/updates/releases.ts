@@ -15,6 +15,23 @@ type AppRelease = {
 // Versiones públicas, de más reciente a más antigua. Guía: docs/RELEASES.md.
 export const APP_RELEASES: readonly AppRelease[] = [
   {
+    version: "1.5.0",
+    date: "2026-12-09",
+    summary: "Vende productos por litro y registra precios de venta con hasta cuatro decimales.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Venta por litro",
+        description: "Define el precio por litro y elige mililitros o litros en caja. Monii ajusta el inventario y lleva las cantidades al comprobante y a tus reportes.",
+      },
+      {
+        kind: "feature",
+        title: "Precios de venta con hasta cuatro decimales",
+        description: "Usa más precisión en los precios fijos o calculados por porcentaje, incluidos los precios por unidad, kilo, litro o empaque. Monii redondea a centavos el importe a cobrar.",
+      },
+    ],
+  },
+  {
     version: "1.4.0",
     date: "2026-12-07",
     summary: "Vende por unidad o por empaque y lleva un solo inventario para cada producto.",

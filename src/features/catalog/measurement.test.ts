@@ -15,6 +15,18 @@ describe("weight measurements", () => {
     expect(lineAmount(10, 1200, "weight")).toBe(12);
     expect(lineAmount(10.05, 100, "weight")).toBe(1.01);
     expect(lineAmount(10, 2, "unit")).toBe(20);
+    expect(lineAmount("0.1250", 4, "unit")).toBe(0.5);
+    expect(lineAmount("1.4900", 500, "weight")).toBe(0.75);
+    expect(lineAmount("1.4899", 500, "weight")).toBe(0.74);
+    expect(lineAmount("999999999999.9949", 1, "unit")).toBe(999999999999.99);
+  });
+  it("stores and prices volume in whole milliliters", () => {
+    expect(quantityFromInput(1.5, "liter")).toBe(1500);
+    expect(quantityFromInput(500, "liter", "ml")).toBe(500);
+    expect(() => quantityFromInput(0.0001, "liter", "L")).toThrow(/mililitros/);
+    expect(lineAmount("2.3456", 500, "liter")).toBe(1.17);
+    expect(formatQuantity(500, "liter")).toBe("500 ml");
+    expect(formatQuantity(1500, "liter")).toBe("1,5 L");
   });
   it("labels historical quantities with their own measure", () => {
     expect(formatQuantity(350, "weight")).toBe("350 g");

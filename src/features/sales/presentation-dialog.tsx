@@ -6,7 +6,7 @@ import type { PosProduct, ProductPresentation } from "@/features/catalog/types";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
 import { activeConversionRates, convertLineAmount } from "@/features/currency/conversion";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, formatUnitPrice } from "@/lib/money";
 import { presentationLabel } from "./pos-presentations";
 
 export function PresentationDialog({ product, availableUnits, config, onClose, onConfirm }: {
@@ -25,7 +25,7 @@ export function PresentationDialog({ product, availableUnits, config, onClose, o
 
   const presentations = product.product_presentations ?? [];
   const presentation = presentations.find((option) => option.id === selection);
-  const unitPrice = Number(presentation?.sale_price ?? product.sale_price);
+  const unitPrice = presentation?.sale_price ?? product.sale_price;
   const quantity = Number(value);
   const factor = presentation?.units_per_presentation ?? 1;
   const maximum = Math.floor(Math.min(2_147_483_647, availableUnits ?? 2_147_483_647) / factor);
@@ -45,8 +45,8 @@ export function PresentationDialog({ product, availableUnits, config, onClose, o
       <div className="mt-5 grid gap-3">
         <label className="grid gap-1.5 text-sm font-semibold">Presentación
           <select autoFocus className="h-11 rounded-xl border bg-surface px-3" onChange={(event) => { setSelection(event.target.value); setRejected(false); }} value={selection}>
-            <option value="">Unidad · {formatMoney(Number(product.sale_price), config.baseCurrency)}</option>
-            {presentations.map((option) => <option key={option.id} value={option.id}>{presentationLabel(option)} · {formatMoney(Number(option.sale_price), config.baseCurrency)}</option>)}
+            <option value="">Unidad · {formatUnitPrice(product.sale_price, config.baseCurrency)}</option>
+            {presentations.map((option) => <option key={option.id} value={option.id}>{presentationLabel(option)} · {formatUnitPrice(option.sale_price, config.baseCurrency)}</option>)}
           </select>
         </label>
         <label className="grid gap-1.5 text-sm font-semibold">Cantidad

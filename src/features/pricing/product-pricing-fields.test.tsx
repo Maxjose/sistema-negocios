@@ -6,7 +6,7 @@ afterEach(cleanup);
 const config = { globalMarkupPercent: 30, currencyCode: "USD", linkedProducts: 0 };
 describe("product price modes", () => {
   it("switches price controls and recalculates from cost and percentage", () => {
-    const { container } = render(<ProductPricingFields byWeight={false} config={config} />);
+    const { container } = render(<ProductPricingFields saleUnit="unit" config={config} />);
     fireEvent.change(screen.getByRole("spinbutton", { name: "Precio de costo" }), { target: { value: "10" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Precio de venta" }), { target: { value: "19" } });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "individual" } });
@@ -21,8 +21,17 @@ describe("product price modes", () => {
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "fixed" } });
     expect((screen.getByRole("spinbutton", { name: "Precio de venta" }) as HTMLInputElement).value).toBe("19");
   });
+  it("accepts and previews four decimals for the sale price", () => {
+    render(<ProductPricingFields saleUnit="unit" config={config} />);
+    const salePrice = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Precio de venta" });
+    fireEvent.change(salePrice, { target: { value: "0.1250" } });
+    expect(salePrice.validity.stepMismatch).toBe(false);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Precio de costo" }), { target: { value: "0.1234" } });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "global" } });
+    expect(screen.getByText(/0[,.]1604/)).toBeTruthy();
+  });
   it("requires configuring the global rate and labels prices per kilo", () => {
-    render(<ProductPricingFields byWeight config={{ ...config, globalMarkupPercent: null }} />);
+    render(<ProductPricingFields saleUnit="weight" config={{ ...config, globalMarkupPercent: null }} />);
     expect((screen.getByRole("option", { name: /Porcentaje global/ }) as HTMLOptionElement).disabled).toBe(true);
     expect(screen.getByRole("spinbutton", { name: "Precio de costo por kilo" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Configuración/ }).getAttribute("href")).toBe("/settings?tab=pricing");

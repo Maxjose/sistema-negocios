@@ -5,13 +5,14 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import type { CatalogState } from "./actions";
+import { salePriceSchema } from "./product-cost";
 
 const uuid = z.uuid();
 const maxQuantity = 2_147_483_647;
 const presentationSchema = z.object({
   name: z.string().trim().min(1).max(80),
   units_per_presentation: z.coerce.number().int().min(2).max(maxQuantity),
-  sale_price: z.string().trim().regex(/^\d{1,12}(?:\.\d{1,2})?$/),
+  sale_price: salePriceSchema,
   barcode: z.string().trim().max(80).transform((value) => value || null),
 });
 
@@ -32,7 +33,7 @@ export async function saveProductPresentation(
     return { error: "No se encontró el producto." };
   }
   const input = presentationSchema.safeParse(Object.fromEntries(form));
-  if (!input.success) return { error: "Revisa el nombre, las unidades por empaque y el precio." };
+  if (!input.success) return { error: input.error.flatten().fieldErrors.sale_price?.[0] ?? "Revisa el nombre, las unidades por empaque y el precio." };
 
   const supabase = await createClient();
   const presentations = supabase.from("product_presentations");

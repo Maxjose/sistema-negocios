@@ -1,4 +1,4 @@
-import { formatQuantity } from "@/features/catalog/measurement";
+import { formatQuantity, unitPriceSuffix } from "@/features/catalog/measurement";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft, MessageCircle } from "lucide-react";
@@ -9,7 +9,7 @@ import { invoiceWhatsappUrl } from "@/features/customers/whatsapp";
 import { voidSale } from "@/features/sales/actions";
 import { getReceiptBusiness, getSale } from "@/features/sales/data";
 import { PrintReceiptButton } from "@/features/sales/print-receipt-button";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, formatUnitPrice } from "@/lib/money";
 import { convertSaleEquivalent, formatCurrencyAmount } from "@/features/currency/conversion";
 import { requireBusinessMember } from "@/lib/auth/session";
 import { parseCartSlot } from "@/features/sales/cart-drafts";
@@ -48,7 +48,7 @@ export default async function SaleDetailPage({ params, searchParams }: {
     total: Number(sale.total),
     discount: Number(sale.discount),
     lines: items.map((item) => ({
-      unitPrice: Number(item.unit_price),
+      unitPrice: item.unit_price,
       quantity: item.displayQuantity,
       saleUnit: item.sale_unit,
       subtotal: Number(item.subtotal),
@@ -153,7 +153,7 @@ export default async function SaleDetailPage({ params, searchParams }: {
                 <tr key={item.id}>
                   <td className="py-3 pr-2 font-semibold">{item.displayName}{item.product_sku && <span className="block text-xs font-normal text-muted">SKU: {item.product_sku}</span>}</td>
                   <td className="py-3 text-center">{formatQuantity(item.displayQuantity, item.sale_unit)}</td>
-                  <td className="py-3 text-right">{money(Number(item.unit_price))}{item.sale_unit === "weight" ? " / kg" : ""}</td>
+                  <td className="py-3 text-right">{formatUnitPrice(item.unit_price, business.currency_code)}{unitPriceSuffix(item.sale_unit)}</td>
                   <td className="py-3 text-right font-semibold">{money(Number(item.subtotal))}</td>
                 </tr>
               ))}

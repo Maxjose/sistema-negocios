@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { saleUnits } from "@/features/catalog/measurement";
 
 const draftSchema = z.object({
   items: z.array(z.object({
@@ -6,7 +7,7 @@ const draftSchema = z.object({
     name: z.string(),
     presentationId: z.uuid().optional(),
     unitsPerPresentation: z.number().int().min(2).max(2_147_483_647).optional(),
-    saleUnit: z.enum(["unit", "weight"]),
+    saleUnit: z.enum(saleUnits),
     quantity: z.number().int().positive().max(2_147_483_647),
   })).max(100),
   discount: z.number().min(0),

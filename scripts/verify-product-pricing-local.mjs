@@ -6,6 +6,7 @@ const rows = async (sql, params = []) => (await db.query(sql, params)).rows;
 const scalar = async (sql, params = []) => Object.values((await rows(sql, params))[0])[0];
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
 const admin=id(1), owner=id(2), business=id(3), other=id(4), otherOwner=id(5), fixed=id(6), individual=id(7), global=id(8), weighted=id(9), method=id(10);
+let priorFingerprint;
 try {
   await db.exec(`create role authenticated; create role anon; create role service_role bypassrls;
     create schema auth; create schema storage;
@@ -15,6 +16,7 @@ try {
     create table storage.objects(id uuid primary key, bucket_id text, name text);
     create function storage.foldername(text) returns text[] language sql immutable as $$ select string_to_array($1, '/') $$;`);
   for (const file of (await readdir("supabase/migrations")).filter((file) => file.endsWith(".sql")).sort()) {
+    if (file.endsWith("_sale_price_precision.sql")) priorFingerprint = await scalar("select public.backup_schema_fingerprint()");
     await db.exec((await readFile(`supabase/migrations/${file}`, "utf8")).replace("create extension if not exists pgcrypto;", ""));
   }
   await db.exec(`grant usage on schema public to service_role; grant all on all sequences in schema public to service_role;
@@ -69,7 +71,23 @@ try {
   await rows("insert into public.products(business_id,name,cost_price,sale_price,pricing_mode) values($1,'New linked',10,0,'global')",[business]);
   assert.equal(Number(await scalar("select sale_price from public.products where name='New linked'")),16);
   await rows("insert into public.products(business_id,name,cost_price,sale_price,pricing_mode,markup_percent) values($1,'Rounded',0.05,0,'individual',10),($1,'Zero',0,99,'individual',30)",[business]);
-  assert.equal(Number(await scalar("select sale_price from public.products where name='Rounded'")),0.06);
+  assert.equal(await scalar("select sale_price::text from public.products where name='Rounded'"),"0.0550");
+  await rows("update public.products set sale_price = 0.1234 where id=$1",[fixed]);
+  await db.exec("reset role");
+  const pack = id(11);
+  await rows("insert into public.product_presentations(id,business_id,product_id,name,units_per_presentation,sale_price) values($1,$2,$3,'Pack',4,0.4321)",[pack,business,fixed]);
+  await db.exec("set role authenticated");
+  const precisionSale = await scalar("select public.confirm_pos_sale($1::jsonb,$2::jsonb,null,null,0,null,'USD','[]'::jsonb)", [
+    JSON.stringify([
+      { product_id: fixed, quantity: 10, sale_unit: "unit", unit_price: "0.1234" },
+      { product_id: fixed, quantity: 1, sale_unit: "unit", unit_price: "0.4321", presentation_id: pack, units_per_presentation: 4 },
+    ]),
+    JSON.stringify([{payment_method_id:method,amount:1.66}]),
+  ]);
+  assert.deepEqual(await rows("select unit_price::text, subtotal::text from public.sale_items where sale_id=$1 order by unit_price",[precisionSale]), [
+    { unit_price: "0.1234", subtotal: "1.23" },
+    { unit_price: "0.4321", subtotal: "0.43" },
+  ]);
   assert.equal(Number(await scalar("select sale_price from public.products where name='Zero'")),0);
   await assert.rejects(rows("select public.set_global_markup(-1)"),/INVALID_MARKUP/);
   await assert.rejects(rows("select public.set_global_markup(30.001)"),/INVALID_MARKUP/);
@@ -87,17 +105,49 @@ try {
   assert.equal(Number(await scalar("select global_markup_percent from public.businesses where id=$1",[business])),60);
   assert.equal(Number(await scalar("select sale_price from public.products where id=$1",[global])),32);
   assert.ok(Number(await scalar("select count(*) from public.audit_logs where action='business.pricing_updated'"))>=4);
+  const juice = id(12), customer = id(13);
+  const report = () => scalar("select public.business_report(current_date - 1, current_date + 1)");
+  const originalInventoryValue = (await report()).inventory.cost_value;
+  await rows("insert into public.products(id,business_id,name,cost_price,sale_price,stock_quantity,sale_unit) values($1,$2,'Juice',1.2345,2.3456,2500,'liter')",[juice,business]);
+  await rows("insert into public.customers(id,business_id,name) values($1,$2,'Customer')",[customer,business]);
+  await assert.rejects(rows("update public.products set sale_unit='unit' where id=$1",[juice]),/SALE_UNIT_IMMUTABLE/);
+  await assert.rejects(rows("insert into public.product_presentations(business_id,product_id,name,units_per_presentation,sale_price) values($1,$2,'Pack',4,2)",[business,juice]),/PRESENTATIONS_REQUIRE_UNIT_PRODUCT/);
+  await db.exec("set role authenticated");
+  const volumeItems = quantity => JSON.stringify([{product_id:juice,quantity,sale_unit:"liter",unit_price:"2.3456"}]);
+  const cashVolume = await scalar("select public.confirm_pos_sale($1::jsonb,$2::jsonb,null,null,0,null,'USD','[]'::jsonb)", [
+    volumeItems(500), JSON.stringify([{payment_method_id:method,amount:1.17}]),
+  ]);
+  assert.deepEqual((await rows("select quantity,sale_unit,unit_price::text,subtotal::text,gross_profit::text from public.sale_items where sale_id=$1",[cashVolume]))[0],
+    { quantity: 500, sale_unit: "liter", unit_price: "2.3456", subtotal: "1.17", gross_profit: "0.55" });
+  const creditVolume = await scalar("select public.confirm_pos_sale($1::jsonb,'[]'::jsonb,$2,current_date+2,0,null,'USD','[]'::jsonb)", [
+    volumeItems(1250), customer,
+  ]);
+  assert.equal(await scalar("select total::text from public.sales where id=$1",[creditVolume]),"2.93");
+  assert.equal(await scalar("select stock_quantity from public.products where id=$1",[juice]),750);
+  await rows("select public.void_sale($1,'Test return')",[cashVolume]);
+  assert.equal(await scalar("select stock_quantity from public.products where id=$1",[juice]),1250);
+  const volumeReport = await report();
+  assert.equal(volumeReport.summary.volume_sold_l,1.25);
+  assert.equal(volumeReport.top_products.find(row => row.product_name === "Juice").units,1.25);
+  assert.ok(Math.abs(volumeReport.inventory.cost_value - originalInventoryValue - 1.543125) < 1e-8);
+  await db.exec("reset role");
+  assert.equal(await scalar("select public.backup_schema_fingerprint()"),priorFingerprint);
   const schemas=await scalar("select public.backup_pricing_schema_versions()");
   assert.notEqual(schemas.current, schemas.legacy);
   assert.equal(schemas.current, await scalar("select public.backup_schema_fingerprint()"));
   const snapshot=await scalar("select public.export_business_backup($1,$2)",[admin,business]);
   assert.equal(snapshot.data.products.find(p=>p.id===global).pricing_mode,'global');
+  assert.equal(snapshot.data.products.find(p=>p.id===juice).sale_price,"2.3456");
+  assert.equal(snapshot.data.sale_items.find(item=>item.sale_id===creditVolume).sale_unit,"liter");
+  await rows("update public.products set stock_quantity=0 where id=$1",[juice]);
   await rows("update public.businesses set global_markup_percent=25 where id=$1",[business]);
   const lock=await scalar("select public.begin_backup_restore($1,$2)",[admin,business]);
   const register=async (backupId,kind,token=null)=>rows("insert into public.business_backups(id,business_id,scope,kind,status,label,storage_path,created_by,restore_token) values($1,$2,'business',$3,'ready','Pricing test',$4,$5,$6)",[backupId,business,kind,backupId,admin,token]);
   await register(id(100),'manual'); await register(id(101),'safety',lock.token);
   await rows("select public.restore_business_backup($1,$2,$3,$4,$5::jsonb)",[admin,lock.token,id(100),id(101),JSON.stringify(snapshot)]);
   await rows("select public.finish_backup_restore($1,$2)",[admin,lock.token]);
+  assert.equal(await scalar("select stock_quantity from public.products where id=$1",[juice]),1250);
+  assert.equal(await scalar("select unit_price::text from public.sale_items where sale_id=$1",[creditVolume]),"2.3456");
   assert.equal(Number(await scalar("select global_markup_percent from public.businesses where id=$1",[business])),60);
   assert.equal(Number(await scalar("select sale_price from public.products where id=$1",[global])),32);
   assert.equal(await scalar("select pricing_mode from public.products where id=$1",[individual]),'individual');
@@ -107,6 +157,6 @@ try {
   await assert.rejects(rows("select public.set_global_markup(50)"),/UNAUTHORIZED/);
   await assert.rejects(rows("select public.backup_pricing_schema_versions()"),/permission denied/);
   await db.exec("reset role");
-  console.log('Pricing SQL checks passed: fixed/individual/global, future/existing/inactive products, cost changes, weighted historic sale, rounding, zero, isolation, permissions, overflow rollback, audit and backup schema.');
+  console.log('Pricing SQL checks passed: fixed/individual/global, future/existing/inactive products, cost changes, weighted historic sale, rounding, zero, isolation, permissions, overflow rollback, audit, liter cash/credit sales, void, reporting and backup restore.');
 } catch (error) { console.error(error.message, error.query ?? ''); process.exitCode=1; }
 finally { await db.close(); }

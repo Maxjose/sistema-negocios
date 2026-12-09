@@ -8,8 +8,8 @@ import { requireRole } from "@/lib/auth/session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { AccentTheme } from "@/features/catalog/types";
-import { quantityFromInput } from "@/features/catalog/measurement";
-import { productCostSchema } from "@/features/catalog/product-cost";
+import { quantityFromInput, saleUnits } from "@/features/catalog/measurement";
+import { productCostSchema, salePriceSchema } from "@/features/catalog/product-cost";
 import { getProductDeleteEligibility } from "@/features/catalog/data";
 
 export type CatalogState = { error?: string; success?: string };
@@ -204,20 +204,22 @@ export async function reorderSettings(kind: "categories" | "payment_methods", or
 const productSchema = z.object({
   pricing_mode: z.enum(["fixed", "individual", "global"]).default("fixed"),
   markup_percent: z.number().min(0).max(10000).multipleOf(0.01).nullable().default(null),
-  sale_unit: z.enum(["unit", "weight"]).default("unit"),
+  sale_unit: z.enum(saleUnits).default("unit"),
   name: z.string().trim().min(1).max(160),
   sku: z.string().trim().max(80).optional(),
   description: z.string().trim().max(1000).optional(),
   category_id: z.union([z.literal(""), z.uuid()]),
   cost_price: productCostSchema,
-  sale_price: z.coerce.number().min(0).max(999999999999.99),
+  sale_price: salePriceSchema,
   stock_quantity: z.coerce.number().int().min(0),
   low_stock_threshold: z.coerce.number().int().min(0),
   is_active: z.enum(["true", "false"]).transform((value) => value === "true"),
 }).refine((product) => product.pricing_mode === "individual" ? product.markup_percent !== null : product.markup_percent === null, { message: "Porcentaje inválido" });
 
 function productInput(formData: FormData) {
-  const saleUnit = formData.get("sale_unit") === "weight" ? "weight" : "unit";
+  const measure = productSchema.shape.sale_unit.safeParse(formData.get("sale_unit") ?? undefined);
+  if (!measure.success) return productSchema.safeParse({});
+  const saleUnit = measure.data;
   let stock: number;
   let threshold: number;
   try {
@@ -235,7 +237,7 @@ function productInput(formData: FormData) {
     description: formData.get("description"),
     category_id: formData.get("category_id"),
     cost_price: formData.get("cost_price"),
-    sale_price: formData.get("pricing_mode") && formData.get("pricing_mode") !== "fixed" ? 0 : formData.get("sale_price"),
+    sale_price: formData.get("pricing_mode") && formData.get("pricing_mode") !== "fixed" ? "0" : formData.get("sale_price"),
     stock_quantity: stock,
     low_stock_threshold: threshold,
     is_active: formData.get("is_active"),
@@ -258,7 +260,8 @@ export async function createProduct(
   const { profile, businessId, supabase } = await context();
   const parsed = productInput(formData);
   if (!parsed.success) {
-    return { error: parsed.error.flatten().fieldErrors.cost_price?.[0] ?? "Revisa precios, cantidades y campos obligatorios." };
+    const fields = parsed.error.flatten().fieldErrors;
+    return { error: fields.cost_price?.[0] ?? fields.sale_price?.[0] ?? "Revisa precios, cantidades y campos obligatorios." };
   }
   const payload = { ...parsed.data, business_id: businessId, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null };
   const { data, error } = await supabase.from("products").insert(payload).select().single();
@@ -278,7 +281,8 @@ export async function updateProduct(
   const { profile, businessId, supabase } = await context();
   const parsed = productInput(formData);
   if (!parsed.success) {
-    return { error: parsed.error.flatten().fieldErrors.cost_price?.[0] ?? "Revisa precios, cantidades y campos obligatorios." };
+    const fields = parsed.error.flatten().fieldErrors;
+    return { error: fields.cost_price?.[0] ?? fields.sale_price?.[0] ?? "Revisa precios, cantidades y campos obligatorios." };
   }
   const { data: before } = await supabase.from("products").select().eq("id", id).single();
   if (!before) return { error: "El producto no existe." };
@@ -412,25 +416,31 @@ export async function importProducts(_state: CatalogState, formData: FormData): 
   for (let index = 1; index < lines.length; index += 1) {
     const values = parseCsvLine(lines[index]);
     const row = Object.fromEntries(headers.map((header, position) => [header, values[position] ?? ""]));
-    const saleUnit = row.tipo_venta === "peso" || row.tipo_venta === "weight" ? "weight" : "unit";
-    if (row.tipo_venta && !["peso", "weight", "unidad", "unit"].includes(row.tipo_venta)) return { error: `Tipo de venta inválido en la fila ${index + 1}. Usa unidad o peso.` };
+    const type = row.tipo_venta?.toLowerCase();
+    const normalizedType = type === "peso" ? "weight"
+      : type === "litro" || type === "litros" ? "liter"
+        : type === "unidad" ? "unit" : type || undefined;
+    const measure = productSchema.shape.sale_unit.safeParse(normalizedType);
+    if (!measure.success) return { error: `Tipo de venta inválido en la fila ${index + 1}. Usa unidad, peso o litro.` };
+    const saleUnit = measure.data;
     let stock: number;
     let threshold: number;
     try {
       stock = quantityFromInput(Number(row.existencia || 0), saleUnit);
       threshold = quantityFromInput(Number(row.minimo || 0), saleUnit);
-    } catch { return { error: `Peso o cantidad inválido en la fila ${index + 1}.` }; }
+    } catch { return { error: `Cantidad inválida en la fila ${index + 1}.` }; }
     const parsed = productSchema.safeParse({
       sale_unit: saleUnit,
       name: row.nombre, sku: row.sku, description: row.descripcion,
       category_id: row.categoria ? categoryMap.get(row.categoria.toLowerCase()) ?? "" : "",
-      cost_price: row.precio_costo, sale_price: row.precio_venta,
+      cost_price: row.precio_costo, sale_price: row.precio_venta || "0",
       stock_quantity: stock, low_stock_threshold: threshold,
       is_active: "true",
     });
     if (!parsed.success) {
-      const costError = parsed.error.flatten().fieldErrors.cost_price?.[0];
-      return { error: costError ? `Fila ${index + 1}. ${costError}` : `La fila ${index + 1} contiene datos inválidos.` };
+      const fields = parsed.error.flatten().fieldErrors;
+      const priceError = fields.cost_price?.[0] ?? fields.sale_price?.[0];
+      return { error: priceError ? `Fila ${index + 1}. ${priceError}` : `La fila ${index + 1} contiene datos inválidos.` };
     }
     payload.push({ ...parsed.data, business_id: businessId, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null });
   }

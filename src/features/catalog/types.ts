@@ -31,7 +31,7 @@ export type ProductPresentation = {
   id: string;
   name: string;
   units_per_presentation: number;
-  sale_price: number;
+  sale_price: string | number;
   barcode: string | null;
 };
 
@@ -46,7 +46,7 @@ export type Product = {
   description: string | null;
   image_path: string | null;
   cost_price: string | number;
-  sale_price: number;
+  sale_price: string | number;
   stock_quantity: number;
   low_stock_threshold: number;
   is_active: boolean;

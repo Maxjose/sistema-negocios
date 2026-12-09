@@ -1,14 +1,16 @@
-import { displayQuantity, formatProductCost, formatQuantity } from "@/features/catalog/measurement";
+import { displayQuantity, formatProductCost, formatQuantity, unitPriceSuffix } from "@/features/catalog/measurement";
 import Link from "next/link";
 import { PackageOpen } from "lucide-react";
 import { CsvDownloadButton } from "@/components/ui/csv-download-button";
 import { getBusinessFeatures, getCategories, getProducts } from "@/features/catalog/data";
 import { ProductImportForm } from "@/features/catalog/product-import-form";
 import { ProductCreateDialog } from "@/features/catalog/product-create-dialog";
-import { formatMoney } from "@/lib/money";
+import { formatUnitPrice } from "@/lib/money";
 import { getCurrencyDisplayConfig } from "@/features/currency/data";
 import { getPricingConfig } from "@/features/pricing/data";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
+
+const csvSaleUnit = { unit: "unidad", weight: "peso", liter: "litro" };
 
 function stockLabel(stock: number, threshold: number) {
   if (stock === 0) return { text: "Agotado", className: "bg-red-50 text-red-700" };
@@ -30,8 +32,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   });
   const exportRows = allProducts.map((product) => [
     product.name, product.sku, product.categories?.name ?? "", product.description,
-    formatProductCost(product.cost_price), Number(product.sale_price), displayQuantity(product.stock_quantity, product.sale_unit),
-    displayQuantity(product.low_stock_threshold, product.sale_unit), product.sale_unit === "weight" ? "peso" : "unidad", product.is_active ? "sí" : "no",
+    formatProductCost(product.cost_price), formatProductCost(product.sale_price), displayQuantity(product.stock_quantity, product.sale_unit),
+    displayQuantity(product.low_stock_threshold, product.sale_unit), csvSaleUnit[product.sale_unit], product.is_active ? "sí" : "no",
   ]);
 
   return (
@@ -41,7 +43,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
           <CsvDownloadButton filename="productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta", "activo"]} label="Exportar" rows={exportRows} />
           <ProductImportForm />
-          <CsvDownloadButton filename="plantilla-productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta"]} label="Plantilla" rows={[["Producto ejemplo", "SKU-001", "", "", 10, 15, 20, 5, "unidad"], ["Queso ejemplo", "QUESO-001", "", "", 6, 10, 5.5, 1, "peso"]]} />
+          <CsvDownloadButton filename="plantilla-productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta"]} label="Plantilla" rows={[["Producto ejemplo", "SKU-001", "", "", 10, 15, 20, 5, "unidad"], ["Queso ejemplo", "QUESO-001", "", "", 6, 10, 5.5, 1, "peso"], ["Jugo ejemplo", "JUGO-001", "", "", 1.1234, 2.3456, 3.5, 0.5, "litro"]]} />
           <ProductCreateDialog pricingConfig={pricingConfig} categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} useStock={features.use_stock} />
         </div>
       </div>
@@ -53,7 +55,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       {products.length === 0 ? (
         <section className="mt-7 rounded-2xl border border-dashed bg-surface p-12 text-center"><PackageOpen className="mx-auto size-8 text-muted" /><h3 className="mt-4 font-bold">Aún no hay productos</h3><p className="mt-2 text-sm text-muted">Agrega el primero o importa un archivo CSV.</p></section>
       ) : (
-        <div className="mt-7 overflow-hidden rounded-2xl border bg-surface"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-background text-xs uppercase tracking-wide text-muted"><tr><th className="px-5 py-3">Producto</th><th className="px-5 py-3">Categoría</th><th className="px-5 py-3">Venta</th>{features.use_stock && <><th className="px-5 py-3">Existencia</th><th className="px-5 py-3">Disponibilidad</th></>}<th className="px-5 py-3 text-right">Acción</th></tr></thead><tbody className="divide-y">{products.map((product) => { const stock = stockLabel(product.stock_quantity, product.low_stock_threshold); return <tr key={product.id}><td className="px-5 py-4"><p className="font-semibold">{product.name}</p><p className="text-xs text-muted">{product.sku || "Sin SKU"}</p></td><td className="px-5 py-4">{product.categories?.name ?? "Sin categoría"}</td><td className="px-5 py-4"><span className="font-semibold">{formatMoney(Number(product.sale_price), currencyConfig.baseCurrency)}{product.sale_unit === "weight" ? " / kg" : ""}</span><CurrencyEquivalents amount={Number(product.sale_price)} className="mt-1" config={currencyConfig} /></td>{features.use_stock && <><td className="px-5 py-4 font-semibold">{formatQuantity(product.stock_quantity, product.sale_unit)}</td><td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${stock.className}`}>{stock.text}</span></td></>}<td className="px-5 py-4 text-right"><Link className="font-semibold text-brand" href={`/products/${product.id}`}>Gestionar</Link></td></tr>; })}</tbody></table></div></div>
+        <div className="mt-7 overflow-hidden rounded-2xl border bg-surface"><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-background text-xs uppercase tracking-wide text-muted"><tr><th className="px-5 py-3">Producto</th><th className="px-5 py-3">Categoría</th><th className="px-5 py-3">Venta</th>{features.use_stock && <><th className="px-5 py-3">Existencia</th><th className="px-5 py-3">Disponibilidad</th></>}<th className="px-5 py-3 text-right">Acción</th></tr></thead><tbody className="divide-y">{products.map((product) => { const stock = stockLabel(product.stock_quantity, product.low_stock_threshold); return <tr key={product.id}><td className="px-5 py-4"><p className="font-semibold">{product.name}</p><p className="text-xs text-muted">{product.sku || "Sin SKU"}</p></td><td className="px-5 py-4">{product.categories?.name ?? "Sin categoría"}</td><td className="px-5 py-4"><span className="font-semibold">{formatUnitPrice(product.sale_price, currencyConfig.baseCurrency)}{unitPriceSuffix(product.sale_unit)}</span><CurrencyEquivalents amount={product.sale_price} className="mt-1" config={currencyConfig} /></td>{features.use_stock && <><td className="px-5 py-4 font-semibold">{formatQuantity(product.stock_quantity, product.sale_unit)}</td><td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${stock.className}`}>{stock.text}</span></td></>}<td className="px-5 py-4 text-right"><Link className="font-semibold text-brand" href={`/products/${product.id}`}>Gestionar</Link></td></tr>; })}</tbody></table></div></div>
       )}
     </div>
   );

@@ -57,12 +57,14 @@ try {
   const pos=await scalar("select public.seller_pos_data()");
   assert.equal(pos.methods.find(item => item.id === method).is_cash,true);
   assert.equal(pos.products.length,1); assert.equal(pos.products[0].name,"Cheese");
+  assert.equal(pos.products[0].sale_price,"10.0000");
   assert.equal("cost_price" in pos.products[0],false); assert.equal("markup_percent" in pos.products[0],false);
   assert.equal(pos.features.allow_discounts,false); assert.equal(pos.features.enable_credits,false);
   const sale=await sell();
   const detail=(await scalar("select public.seller_sales(null,null,$1)",[sale]))[0];
   assert.equal(detail.created_by,seller); assert.equal(detail.seller_name,"Seller");
   assert.equal(detail.total,5); assert.equal(detail.sale_items[0].quantity,500);
+  assert.equal(detail.sale_items[0].unit_price,"10.0000");
   assert.equal("total_cost" in detail,false); assert.equal("gross_profit" in detail,false);
   assert.equal("unit_cost" in detail.sale_items[0],false);
   assert.deepEqual(await scalar("select public.seller_sales(null,null,$1)",[ownerSale]),[]);

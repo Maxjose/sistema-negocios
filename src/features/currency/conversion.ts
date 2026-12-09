@@ -1,14 +1,9 @@
-import type { SaleUnit } from "@/features/catalog/measurement";
+import { decimalUnits } from "@/lib/decimal";
+import { fractionalMeasure, type SaleUnit } from "@/features/catalog/measurement";
 import type { CurrencyDisplayConfig, RoundingStrategy } from "@/features/currency/types";
 
 type ConversionRate = { currency: string; rate: number; increment: number };
-type ConversionLine = { unitPrice: number; quantity: number; saleUnit: SaleUnit; subtotal: number };
-
-function decimalUnits(amount: number, places: number) {
-  // Above this threshold the Number is already integral and toFixed uses exponent notation.
-  if (Math.abs(amount) >= 1e21) return BigInt(amount) * BigInt(10 ** places);
-  return BigInt(amount.toFixed(places).replace(".", ""));
-}
+type ConversionLine = { unitPrice: number | string; quantity: number; saleUnit: SaleUnit; subtotal: number };
 
 const rateScale = BigInt(100_000_000);
 const adjustmentScale = BigInt(1_000_000);
@@ -38,11 +33,11 @@ export function activeConversionRates(config: CurrencyDisplayConfig): Conversion
     : []);
 }
 
-// Work in integer cents and increments so binary decimal errors cannot add a
+// Work in decimal units and increments so binary decimal errors cannot add a
 // full rounding increment to an amount that is already an exact multiple.
-function ceilIncrements(amount: number, rate: ConversionRate) {
-  const numerator = decimalUnits(amount, 2) * decimalUnits(rate.rate, 8);
-  const denominator = decimalUnits(rate.increment, 2) * rateScale;
+function ceilIncrements(amount: number | string, rate: ConversionRate, decimalPlaces = 2) {
+  const numerator = decimalUnits(amount, decimalPlaces) * decimalUnits(rate.rate, 8);
+  const denominator = decimalUnits(rate.increment, 2) * rateScale * BigInt(10 ** (decimalPlaces - 2));
   return (numerator + denominator - BigInt(1)) / denominator;
 }
 
@@ -50,16 +45,16 @@ function incrementsToAmount(steps: bigint, rate: ConversionRate) {
   return Number(steps * decimalUnits(rate.increment, 2)) / 100;
 }
 
-export function convertUnitAmount(amount: number, rate: ConversionRate) {
+export function convertUnitAmount(amount: number | string, rate: ConversionRate) {
   return rate.currency === "VES"
-    ? incrementsToAmount(ceilIncrements(amount, rate), rate)
-    : roundConverted(amount, rate.rate, rate.increment);
+    ? incrementsToAmount(ceilIncrements(amount, rate, 4), rate)
+    : roundConverted(Number(amount), rate.rate, rate.increment);
 }
 
 function lineIncrements(line: ConversionLine, rate: ConversionRate) {
-  return line.saleUnit === "weight"
+  return fractionalMeasure(line.saleUnit)
     ? ceilIncrements(line.subtotal, rate)
-    : ceilIncrements(line.unitPrice, rate) * BigInt(line.quantity);
+    : ceilIncrements(line.unitPrice, rate, 4) * BigInt(line.quantity);
 }
 
 export function convertLineAmount(line: ConversionLine, rate: ConversionRate) {

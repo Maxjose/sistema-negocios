@@ -42,6 +42,31 @@ describe("weighted cart", () => {
   });
 });
 
+it("adds milliliters and edits the same portion in liters", () => {
+  const juice: Product = { ...product, name: "Jugo", sale_unit: "liter", sale_price: "2.3456" };
+  const { container } = render(<PosForm {...props} products={[juice]} />);
+  const itemsField = container.querySelector<HTMLInputElement>('input[name="items"]')!;
+  fireEvent.click(screen.getByRole("button", { name: /Jugo.*disponibles/ }));
+  const volume = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Volumen" });
+  const measure = screen.getByRole<HTMLSelectElement>("combobox", { name: "Medida" });
+  expect([...measure.options].map((option) => option.value)).toEqual(["ml", "L"]);
+  fireEvent.change(volume, { target: { value: "2001" } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Agregar" }).disabled).toBe(true);
+  fireEvent.change(volume, { target: { value: "500" } });
+  expect(within(screen.getByRole("dialog")).getByText(/1,17/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Agregar" }));
+  expect(JSON.parse(itemsField.value)).toEqual([
+    { product_id: juice.id, quantity: 500, sale_unit: "liter", unit_price: "2.3456" },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /500 ml · Editar/ }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Medida" }), { target: { value: "L" } });
+  const editVolume = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Volumen" });
+  expect(editVolume.value).toBe("0.5");
+  fireEvent.change(editVolume, { target: { value: "1.25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Guardar volumen" }));
+  expect(JSON.parse(itemsField.value)[0].quantity).toBe(1250);
+});
+
 it("applies only the remaining balance in cash and previews change for a mixed payment", () => {
   const { container } = render(<PosForm {...props} products={[{ ...product, sale_price: 12 }]} methods={[
     { id: "cash", name: "Efectivo", is_cash: true, is_active: true, display_order: 0 },

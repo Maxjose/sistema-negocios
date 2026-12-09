@@ -4,10 +4,10 @@ import { startTransition, useActionState, useCallback, useEffect, useMemo, useRe
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ChevronDown, ChevronUp, Grid2X2, List, Minus, Package, Plus, ShoppingCart, Trash2 } from "lucide-react";
 
-import { formatQuantity, lineAmount } from "@/features/catalog/measurement";
+import { formatQuantity, fractionalMeasure, lineAmount, unitPriceSuffix } from "@/features/catalog/measurement";
 import { PresentationDialog } from "@/features/sales/presentation-dialog";
 import { cartLineKey, getDraftProduct, maxBaseQuantity, presentationLabel, stockUsed } from "./pos-presentations";
-import { WeightDialog } from "@/features/sales/weight-dialog";
+import { MeasureDialog } from "@/features/sales/measure-dialog";
 import { Button } from "@/components/ui/button";
 import type {
   BusinessFeatures,
@@ -16,7 +16,7 @@ import type {
   ProductPresentation,
 } from "@/features/catalog/types";
 import { confirmSale, type SaleState } from "@/features/sales/actions";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, formatUnitPrice } from "@/lib/money";
 import type { SaleCustomer } from "@/features/customers/types";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
@@ -62,7 +62,7 @@ export function PosForm({
   const discount = features.allow_discounts ? draft.discount : 0;
   const saleType = features.enable_credits ? draft.saleType : "cash";
   const [presentationProductId, setPresentationProductId] = useState<string>();
-  const [weightProduct, setWeightProduct] = useState<PosProduct | null>(null);
+  const [measuredProduct, setMeasuredProduct] = useState<PosProduct | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -114,7 +114,7 @@ export function PosForm({
       product.product_presentations?.some((option) => option.name.toLowerCase().includes(search) || option.barcode?.toLowerCase().includes(search))),
   );
   const lines = cart.map(({ product, quantity, presentation }) => {
-    const unitPrice = Number(presentation?.sale_price ?? product.sale_price);
+    const unitPrice = presentation?.sale_price ?? product.sale_price;
     return { product, presentation, unitPrice, quantity, saleUnit: product.sale_unit, subtotal: lineAmount(unitPrice, quantity, product.sale_unit) };
   });
   const subtotal = Math.round(lines.reduce((sum, line) => sum + line.subtotal, 0) * 100) / 100;
@@ -156,7 +156,7 @@ export function PosForm({
   }
   function selectCart(slot: CartSlot) {
     if (checkoutLock.current || active === slot) return;
-    setWeightProduct(null);
+    setMeasuredProduct(null);
     setPresentationProductId(undefined);
     setShowClearDialog(false);
     setBarcodeFeedback(null);
@@ -215,9 +215,10 @@ export function PosForm({
       return false;
     }
     const { product, presentation } = scanned;
-    if (product.sale_unit === "weight") {
-      setWeightProduct(product);
-      setBarcodeFeedback({ kind: "success", message: `Introduce el peso de ${product.name}.` });
+    const measure = fractionalMeasure(product.sale_unit);
+    if (measure) {
+      setMeasuredProduct(product);
+      setBarcodeFeedback({ kind: "success", message: `Introduce el ${measure.label.toLowerCase()} de ${product.name}.` });
       return true;
     }
     const name = presentation ? `${product.name} (${presentationLabel(presentation)})` : product.name;
@@ -292,7 +293,7 @@ export function PosForm({
                 className={cn("min-w-0 rounded-2xl border bg-surface text-left transition hover:border-brand", catalogView === "grid" ? "p-3 sm:p-4" : "flex items-center justify-between gap-4 p-4")}
                 key={product.id}
                 onClick={() => {
-                  if (product.sale_unit === "weight") setWeightProduct(product);
+                  if (fractionalMeasure(product.sale_unit)) setMeasuredProduct(product);
                   else if (hasPresentations) setPresentationProductId(product.id);
                   else addQuantity(product, 1);
                 }}
@@ -304,8 +305,8 @@ export function PosForm({
                   {features.use_stock && <span className="mt-1 block text-xs text-muted">{formatQuantity(product.stock_quantity, product.sale_unit)} disponibles</span>}
                 </span>
                 <span className={cn("block", catalogView === "grid" ? "mt-4" : "shrink-0 text-right")}>
-                  <span className="block text-lg font-bold text-brand">{formatMoney(Number(product.sale_price), currencyConfig.baseCurrency)}{product.sale_unit === "weight" ? " / kg" : ""}</span>
-                  <CurrencyEquivalents amount={Number(product.sale_price)} className={cn("mt-1", catalogView === "list" && "justify-end")} config={currencyConfig} />
+                  <span className="block text-lg font-bold text-brand">{formatUnitPrice(product.sale_price, currencyConfig.baseCurrency)}{unitPriceSuffix(product.sale_unit)}</span>
+                  <CurrencyEquivalents amount={product.sale_price} className={cn("mt-1", catalogView === "list" && "justify-end")} config={currencyConfig} />
                 </span>
               </button>
             );
@@ -385,7 +386,7 @@ export function PosForm({
                     </p>
                   )}
                   <div className="mt-3 flex items-center justify-between">
-                    {product.sale_unit === "weight" ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setWeightProduct(product)} type="button">{formatQuantity(quantity, "weight")} · Editar</button> : <div className="flex items-center gap-2">
+                    {fractionalMeasure(product.sale_unit) ? <button className="min-h-9 rounded-lg border px-3 text-sm font-bold" onClick={() => setMeasuredProduct(product)} type="button">{formatQuantity(quantity, product.sale_unit)} · Editar</button> : <div className="flex items-center gap-2">
                       <button
                         className="grid size-8 place-items-center rounded-lg border"
                         onClick={() => setQuantity(product, quantity - 1, presentation)}
@@ -597,7 +598,7 @@ export function PosForm({
           return added;
         }}
       />}
-      {weightProduct && <WeightDialog config={currencyConfig} current={cart.find((item) => item.product.id === weightProduct.id)?.quantity ?? 0} onClose={() => setWeightProduct(null)} onConfirm={(grams) => { setQuantity(weightProduct, grams); setWeightProduct(null); void playBarcodeSuccessSound(); }} product={weightProduct} useStock={features.use_stock} />}
+      {measuredProduct && <MeasureDialog config={currencyConfig} current={cart.find((item) => item.product.id === measuredProduct.id)?.quantity ?? 0} onClose={() => setMeasuredProduct(null)} onConfirm={(quantity) => { setQuantity(measuredProduct, quantity); setMeasuredProduct(null); void playBarcodeSuccessSound(); }} product={measuredProduct} useStock={features.use_stock} />}
       {showClearDialog && (
         <div aria-labelledby="clear-cart-title" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4 backdrop-blur-sm" role="dialog">
           <div className="w-full max-w-sm rounded-3xl border bg-surface p-6 shadow-2xl">

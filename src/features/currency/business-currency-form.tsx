@@ -67,7 +67,7 @@ export function BusinessCurrencyForm({ currency }: { currency: BusinessCurrency 
               <label className="grid gap-1 text-xs font-semibold">Ajuste automático (%)<input className="h-10 rounded-xl border px-3 disabled:opacity-50" defaultValue={currency.adjustment_percent} disabled={mode !== "automatic"} max="100" min="-50" name="adjustment_percent" step="0.01" type="number" /></label>
               <label className="grid gap-1 text-xs font-semibold">{currency.currency_code === "VES" ? "Redondear hacia arriba a" : "Redondear a"}<select className="h-10 rounded-xl border px-3" defaultValue={currency.rounding_increment} name="rounding_increment"><option value="0.01">0,01</option><option value="1">1</option><option value="10">10</option><option value="100">100</option><option value="1000">1.000</option></select></label>
             </div>
-            {currency.currency_code === "VES" && <p className="mt-3 text-xs text-muted">Cada unidad o porción por peso se redondea hacia arriba. El total suma las líneas y resta el descuento convertido.</p>}
+            {currency.currency_code === "VES" && <p className="mt-3 text-xs text-muted">Cada unidad o porción por peso o volumen se redondea hacia arriba. El total suma las líneas y resta el descuento convertido.</p>}
             {currency.effective_rate && <p className="mt-3 rounded-xl bg-accent p-3 text-sm font-semibold text-brand">Tasa efectiva: 1 USD = {formatCurrencyAmount(currency.effective_rate, currency.currency_code)}</p>}
           </div>
         </div>

@@ -3,6 +3,12 @@ import { convertLineAmount, convertSaleEquivalent, convertUnitAmount, effectiveR
 import { invoiceWhatsappUrl } from "@/features/customers/whatsapp";
 
 const rate = { currency: "VES", rate: 100.6, increment: 1 };
+it("converts the full unit price before rounding each amount in bolívares", () => {
+  const rate = { currency: "VES", rate: 100, increment: 1 };
+  expect(convertUnitAmount("0.1001", rate)).toBe(11);
+  expect(convertLineAmount({ unitPrice: "0.1001", quantity: 3, saleUnit: "unit", subtotal: 0.3 }, rate)).toBe(33);
+});
+
 const units = (quantity: number) => ({ unitPrice: 1, quantity, saleUnit: "unit" as const, subtotal: quantity });
 
 describe("currency conversion", () => {
@@ -33,6 +39,20 @@ describe("sale exchange rounding", () => {
       discount: 0.5,
       lines: [units(1), units(1), portion],
     }, rate, "item_ceil")).toBe(504);
+  });
+
+  it("rounds bolívares by volume portion and carries milliliters to WhatsApp", () => {
+    const line = { unitPrice: "2.3456", quantity: 500, saleUnit: "liter" as const, subtotal: 1.17 };
+    const amount = convertSaleEquivalent({ total: 1.17, discount: 0, lines: [line] }, rate, "item_ceil");
+    expect(amount).toBe(118);
+    expect(convertLineAmount(line, rate)).toBe(amount);
+    const url = new URL(invoiceWhatsappUrl({
+      businessName: "Negocio", currency: "USD", customerName: "Cliente", date: "9 de diciembre",
+      items: [{ name: "Jugo", quantity: line.quantity, sale_unit: line.saleUnit, subtotal: line.subtotal }],
+      paymentMethod: "Efectivo", phone: "580000000000", saleNumber: 1,
+      total: line.subtotal, equivalents: [{ currency: "VES", amount }],
+    }));
+    expect(url.searchParams.get("text")).toContain("500 ml × Jugo");
   });
 
   it("returns zero for a fully discounted sale", () => {

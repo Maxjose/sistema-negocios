@@ -3,7 +3,7 @@ import type { CurrencyDisplayConfig } from "@/features/currency/types";
 
 type CurrencyEquivalentsProps = { className?: string } & (
   { values: { currency: string; amount: number }[] } |
-  { amount: number; config: CurrencyDisplayConfig }
+  { amount: number | string; config: CurrencyDisplayConfig }
 );
 
 export function CurrencyEquivalents(props: CurrencyEquivalentsProps) {

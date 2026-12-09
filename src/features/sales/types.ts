@@ -50,7 +50,7 @@ export type SaleItem = {
   units_per_presentation?: number | null;
   quantity: number;
   unit_cost: number;
-  unit_price: number;
+  unit_price: string | number;
   subtotal: number;
   gross_profit: number;
 };

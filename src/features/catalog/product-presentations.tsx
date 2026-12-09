@@ -26,7 +26,7 @@ function PresentationForm({ productId, presentation }: { productId: string; pres
       <form action={save} className="grid gap-4 sm:grid-cols-2">
         <label className="text-sm font-semibold">Nombre<input className={field} defaultValue={presentation?.name} maxLength={80} name="name" placeholder="Caja" required /></label>
         <label className="text-sm font-semibold">Unidades por empaque<input className={field} defaultValue={presentation?.units_per_presentation} max={2_147_483_647} min={2} name="units_per_presentation" required step={1} type="number" /></label>
-        <label className="text-sm font-semibold">Precio por empaque<input className={field} defaultValue={presentation?.sale_price} max="999999999999.99" min={0} name="sale_price" required step="0.01" type="number" /></label>
+        <label className="text-sm font-semibold">Precio por empaque<input className={field} defaultValue={presentation?.sale_price} max="999999999999.9999" min={0} name="sale_price" required step="0.0001" type="number" /></label>
         <label className="text-sm font-semibold">Código de barras (opcional)<input className={field} defaultValue={presentation?.barcode ?? ""} maxLength={80} name="barcode" /></label>
         <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
           <button className={button} disabled={pending || removing} type="submit">{presentation ? "Guardar cambios" : "Agregar presentación"}</button>

@@ -1,6 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { saleUnits } from "@/features/catalog/measurement";
+import { salePriceSchema } from "@/features/catalog/product-cost";
 import { requireBusinessMember, requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
@@ -9,8 +11,8 @@ const saleSchema = z.object({
   items: z.array(z.object({
     product_id: z.uuid(),
     quantity: z.number().int().positive().max(2_147_483_647),
-    sale_unit: z.enum(["unit", "weight"]),
-    unit_price: z.number().min(0).max(999_999_999_999.99),
+    sale_unit: z.enum(saleUnits),
+    unit_price: z.union([z.string(), z.number().transform(String)]).pipe(salePriceSchema),
     presentation_id: z.uuid().optional(),
     units_per_presentation: z.number().int().min(2).max(2_147_483_647).optional(),
   }).refine((item) => item.presentation_id
