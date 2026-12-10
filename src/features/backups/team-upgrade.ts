@@ -1,19 +1,26 @@
 import { BackupError } from "./format";
 import { upgradePricingSnapshot } from "./pricing-upgrade";
-import type { DatabaseSnapshot } from "./types";
+import { SUPPLIER_BACKUP_TABLES, type DatabaseSnapshot } from "./types";
 
-export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { current: string; previous: string | null; pricingLegacy: string | null; roundingPrevious?: string | null; presentationPrevious?: string | null }) {
+export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { current: string; previous: string | null; pricingLegacy: string | null; roundingPrevious?: string | null; presentationPrevious?: string | null; supplierPrevious?: string | null }) {
   if (snapshot.schema === schemas.current) {
     if (schemas.presentationPrevious && !Array.isArray(snapshot.data.product_presentations)) {
       throw new BackupError("Faltan las presentaciones en el respaldo.");
     }
+    if (schemas.supplierPrevious && SUPPLIER_BACKUP_TABLES.some((table) => !Array.isArray(snapshot.data[table]))) {
+      throw new BackupError("Faltan datos de proveedores y compras en el respaldo.");
+    }
     return snapshot;
   }
+  const addSuppliers = Boolean(schemas.supplierPrevious);
+  if (snapshot.schema === schemas.supplierPrevious) {
+    return finishUpgrade(structuredClone(snapshot), schemas.current, false, false, true);
+  }
   if (snapshot.schema === schemas.presentationPrevious) {
-    return finishUpgrade(structuredClone(snapshot), schemas.current, true, false);
+    return finishUpgrade(structuredClone(snapshot), schemas.current, true, false, addSuppliers);
   }
   if (snapshot.schema === schemas.roundingPrevious) {
-    return finishUpgrade(structuredClone(snapshot), schemas.current, Boolean(schemas.presentationPrevious), true);
+    return finishUpgrade(structuredClone(snapshot), schemas.current, Boolean(schemas.presentationPrevious), true, addSuppliers);
   }
   if (!schemas.previous || snapshot.schema !== schemas.previous && snapshot.schema !== schemas.pricingLegacy) throw new BackupError("La estructura del respaldo no es compatible con esta versión.");
   const upgraded = snapshot.schema === schemas.pricingLegacy
@@ -35,10 +42,10 @@ export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { curre
       throw new BackupError("El respaldo no corresponde a la estructura anterior de pagos.");
     }
   }
-  return finishUpgrade(upgraded, schemas.current, Boolean(schemas.presentationPrevious), Boolean(schemas.roundingPrevious));
+  return finishUpgrade(upgraded, schemas.current, Boolean(schemas.presentationPrevious), Boolean(schemas.roundingPrevious), addSuppliers);
 }
 
-function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPresentations: boolean, addRounding: boolean) {
+function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPresentations: boolean, addRounding: boolean, addSuppliers: boolean) {
   if (addPresentations) {
     if ((snapshot.data.product_presentations?.length ?? 0) > 0) throw new BackupError("El respaldo no corresponde a la estructura anterior al uso de presentaciones.");
     snapshot.data.product_presentations = [];
@@ -50,6 +57,18 @@ function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPrese
   }
   if (addRounding) {
     for (const rate of snapshot.data.sale_exchange_rates) rate.rounding_strategy = "total_nearest";
+  }
+  if (addSuppliers) {
+    if (
+      SUPPLIER_BACKUP_TABLES.some((table) => (snapshot.data[table]?.length ?? 0) > 0) ||
+      snapshot.data.products.some((product) => product.supplier_id != null) ||
+      snapshot.data.businesses.some((business) => business.enable_suppliers === true)
+    ) {
+      throw new BackupError("El respaldo contiene proveedores incompatibles con su versión.");
+    }
+    for (const table of SUPPLIER_BACKUP_TABLES) snapshot.data[table] = [];
+    for (const business of snapshot.data.businesses) business.enable_suppliers = false;
+    for (const product of snapshot.data.products) product.supplier_id = null;
   }
   snapshot.schema = fingerprint;
   return snapshot;

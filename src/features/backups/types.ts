@@ -1,4 +1,8 @@
+export const SUPPLIER_BACKUP_TABLES = ["suppliers", "purchases", "purchase_items", "payables", "payable_payments"] as const;
+type SupplierBackupTable = typeof SUPPLIER_BACKUP_TABLES[number];
+
 export const BACKUP_TABLES = [
+  ...SUPPLIER_BACKUP_TABLES,
   "businesses", "profiles", "categories", "payment_methods", "customers", "products", "product_presentations",
   "business_currencies", "sales", "sale_items", "sale_payments", "sale_exchange_rates",
   "receivables", "receivable_payments", "inventory_adjustments", "audit_logs",
@@ -6,7 +10,7 @@ export const BACKUP_TABLES = [
 ] as const;
 export type BackupTable = typeof BACKUP_TABLES[number];
 export type BackupRow = Record<string, unknown>;
-export type BackupData = Record<BackupTable, BackupRow[]>;
+export type BackupData = Record<Exclude<BackupTable, SupplierBackupTable>, BackupRow[]> & Partial<Record<SupplierBackupTable, BackupRow[]>>;
 export type DatabaseSnapshot = { schema: string; captured_at: string; data: BackupData };
 export type BackupContent = {
   format: "monii-backup";

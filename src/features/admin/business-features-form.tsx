@@ -39,6 +39,11 @@ const options = [
     description: "Habilita deudas, vencimientos, abonos y cuentas por cobrar. Requiere clientes.",
   },
   {
+    name: "enable_suppliers",
+    title: "Proveedores, compras y cuentas por pagar",
+    description: "Permite al propietario registrar proveedores, compras de contado o a crédito y abonos. Al desactivar la función, se conserva el historial.",
+  },
+  {
     name: "enable_stock_adjustments",
     title: "Ajustes de inventario",
     description: "Permite corregir existencias indicando un motivo y conserva el historial.",

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { z } from "zod";
-import { BACKUP_TABLES, MAX_ARCHIVE_BYTES, MAX_DATA_BYTES, MAX_EXPANDED_BYTES, type BackupContent, type BackupData, type BackupRow } from "./types";
+import { BACKUP_TABLES, MAX_ARCHIVE_BYTES, MAX_DATA_BYTES, MAX_EXPANDED_BYTES, SUPPLIER_BACKUP_TABLES, type BackupContent, type BackupData, type BackupRow } from "./types";
 
 export class BackupError extends Error {}
 export function sha256(value: string | Uint8Array) { return createHash("sha256").update(value).digest("hex"); }
@@ -16,7 +16,7 @@ export function canonicalJson(value: unknown): string {
 }
 const uuid = z.uuid();
 const row = z.record(z.string(), z.unknown());
-const dataSchema = z.object(Object.fromEntries(BACKUP_TABLES.map((table) => [table, z.array(row).max(100000)])) as Record<typeof BACKUP_TABLES[number], z.ZodArray<typeof row>>).partial({ product_presentations: true }).strict();
+const dataSchema = z.object(Object.fromEntries(BACKUP_TABLES.map((table) => [table, z.array(row).max(100000)])) as Record<typeof BACKUP_TABLES[number], z.ZodArray<typeof row>>).partial({ product_presentations: true, suppliers: true, purchases: true, purchase_items: true, payables: true, payable_payments: true }).strict();
 const contentSchema = z.object({
   format: z.literal("monii-backup"), version: z.literal(1), source_project: z.string().min(1).max(250),
   scope: z.enum(["business", "platform"]), business_id: uuid.nullable(),
@@ -59,7 +59,7 @@ export function validateRelations(content: BackupContent) {
     const parent = maps.get(table)!.get(String(item[field]));
     if (!parent || (table !== "profiles" || parent.role !== "super_admin") && parent.business_id !== businessId) throw new BackupError(`Relación inválida: ${field}.`);
   };
-  for (const table of ["profiles", "categories", "payment_methods", "customers", "products", "product_presentations", "business_currencies", "sales", "receivables", "receivable_payments", "inventory_adjustments", "audit_logs"] as const) {
+  for (const table of [...SUPPLIER_BACKUP_TABLES, "profiles", "categories", "payment_methods", "customers", "products", "product_presentations", "business_currencies", "sales", "receivables", "receivable_payments", "inventory_adjustments", "audit_logs"] as const) {
     for (const item of data[table] ?? []) {
       if (table === "profiles" && item.role === "super_admin" && item.business_id === null) continue;
       if (table === "audit_logs" && item.business_id === null && content.scope === "platform") continue;
@@ -67,7 +67,23 @@ export function validateRelations(content: BackupContent) {
     }
   }
   for (const item of data.profiles) if (!["owner", "seller", "super_admin"].includes(String(item.role))) throw new BackupError("Rol inválido.");
-  for (const item of data.products) relation(item, "category_id", "categories", item.business_id, true);
+  for (const item of data.products) {
+    relation(item, "category_id", "categories", item.business_id, true);
+    relation(item, "supplier_id", "suppliers", item.business_id, true);
+  }
+  for (const item of data.purchases ?? []) {
+    relation(item, "supplier_id", "suppliers", item.business_id);
+    relation(item, "created_by", "profiles", item.business_id);
+  }
+  for (const item of data.purchase_items ?? []) {
+    relation(item, "purchase_id", "purchases", item.business_id);
+    relation(item, "product_id", "products", item.business_id);
+  }
+  for (const item of data.payables ?? []) relation(item, "purchase_id", "purchases", item.business_id);
+  for (const item of data.payable_payments ?? []) {
+    relation(item, "payable_id", "payables", item.business_id);
+    relation(item, "created_by", "profiles", item.business_id);
+  }
   for (const item of data.product_presentations ?? []) relation(item, "product_id", "products", item.business_id);
   for (const item of data.sales) {
     relation(item, "created_by", "profiles", item.business_id);

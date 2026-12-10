@@ -40,10 +40,14 @@ export function unitPriceSuffix(unit: SaleUnit) {
   return measure ? ` / ${measure.large}` : "";
 }
 
-export function lineAmount(price: number | string, quantity: number, unit?: SaleUnit) {
+export function lineAmountCents(price: number | string, quantity: number, unit?: SaleUnit) {
   const divisor = BigInt(fractionalMeasure(unit) ? 100_000 : 100);
   const amount = decimalUnits(price, 4) * BigInt(quantity);
-  return Number((amount + divisor / BigInt(2)) / divisor) / 100;
+  return (amount + divisor / BigInt(2)) / divisor;
+}
+
+export function lineAmount(price: number | string, quantity: number, unit?: SaleUnit) {
+  return Number(lineAmountCents(price, quantity, unit)) / 100;
 }
 
 export function formatProductCost(value: string | number) {

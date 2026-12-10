@@ -8,6 +8,7 @@ import { ProductCreateDialog } from "@/features/catalog/product-create-dialog";
 import { formatUnitPrice } from "@/lib/money";
 import { getCurrencyDisplayConfig } from "@/features/currency/data";
 import { getPricingConfig } from "@/features/pricing/data";
+import { getSupplierOptions } from "@/features/suppliers/data";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
 
 const csvSaleUnit = { unit: "unidad", weight: "peso", liter: "litro" };
@@ -18,18 +19,20 @@ function stockLabel(stock: number, threshold: number) {
   return { text: "Disponible", className: "bg-accent text-brand-strong" };
 }
 
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; stock?: string; active?: string }> }) {
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; stock?: string; active?: string; supplier?: string }> }) {
   const filters = await searchParams;
   const activeOnly = filters.active === "1";
   const query = filters.q?.trim().toLowerCase() ?? "";
   const [allProducts, features, categories, currencyConfig, pricingConfig] = await Promise.all([getProducts(), getBusinessFeatures(), getCategories(), getCurrencyDisplayConfig(), getPricingConfig()]);
+  const suppliers = features.enable_suppliers ? await getSupplierOptions() : undefined;
+  const supplierId = suppliers?.some((supplier) => supplier.id === filters.supplier) ? filters.supplier : undefined;
   const products = allProducts.filter((product) => {
     const matchesQuery = !query || product.name.toLowerCase().includes(query) || product.sku?.toLowerCase().includes(query);
     const matchesStock = !features.use_stock || !filters.stock ||
       (filters.stock === "available" && product.stock_quantity > product.low_stock_threshold) ||
       (filters.stock === "low" && product.stock_quantity > 0 && product.stock_quantity <= product.low_stock_threshold) ||
       (filters.stock === "out" && product.stock_quantity === 0);
-    return matchesQuery && matchesStock && (!activeOnly || product.is_active);
+    return matchesQuery && matchesStock && (!activeOnly || product.is_active) && (!supplierId || product.supplier_id === supplierId);
   });
   const exportRows = allProducts.map((product) => [
     product.name, product.sku, product.categories?.name ?? "", product.description,
@@ -45,14 +48,20 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           <CsvDownloadButton filename="productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta", "activo"]} label="Exportar" rows={exportRows} />
           <ProductImportForm />
           <CsvDownloadButton filename="plantilla-productos.csv" headers={["nombre", "sku", "categoria", "descripcion", "precio_costo", "precio_venta", "existencia", "minimo", "tipo_venta"]} label="Plantilla" rows={[["Producto ejemplo", "SKU-001", "", "", 10, 15, 20, 5, "unidad"], ["Queso ejemplo", "QUESO-001", "", "", 6, 10, 5.5, 1, "peso"], ["Jugo ejemplo", "JUGO-001", "", "", 1.1234, 2.3456, 3.5, 0.5, "litro"]]} />
-          <ProductCreateDialog pricingConfig={pricingConfig} categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} useStock={features.use_stock} />
+          <ProductCreateDialog pricingConfig={pricingConfig} categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} suppliers={suppliers} useStock={features.use_stock} />
         </div>
       </div>
-      <form className={`mt-6 grid gap-3 rounded-2xl border bg-surface p-4 ${features.use_stock ? "sm:grid-cols-[1fr_12rem_auto]" : "sm:grid-cols-[1fr_auto]"}`}>
+      <form className={`mt-6 grid gap-3 rounded-2xl border bg-surface p-4 ${suppliers && features.use_stock ? "lg:grid-cols-[1fr_12rem_12rem_auto]" : suppliers || features.use_stock ? "sm:grid-cols-[1fr_12rem_auto]" : "sm:grid-cols-[1fr_auto]"}`}>
         {activeOnly && <input name="active" type="hidden" value="1" />}
         <input className="h-11 rounded-xl border px-3" defaultValue={filters.q} name="q" placeholder="Buscar por nombre, SKU o código" />
         {features.use_stock && <select className="h-11 rounded-xl border px-3" defaultValue={filters.stock ?? ""} name="stock"><option value="">Todo el inventario</option><option value="available">Disponibles</option><option value="low">Pocas unidades</option><option value="out">Agotados</option></select>}
-        <button className="rounded-xl bg-brand px-4 text-sm font-semibold text-white" type="submit">Filtrar</button>
+        {suppliers && (
+          <select aria-label="Filtrar por proveedor" className="h-11 min-w-0 rounded-xl border bg-surface px-3" name="supplier" defaultValue={supplierId ?? ""}>
+            <option value="">Todos los proveedores</option>
+            {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
+          </select>
+        )}
+        <button className="min-h-11 rounded-xl bg-brand px-4 text-sm font-semibold text-white" type="submit">Filtrar</button>
       </form>
       {activeOnly && (
         <p className="mt-3 text-sm text-muted">

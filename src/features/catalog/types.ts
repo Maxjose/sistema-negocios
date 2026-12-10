@@ -20,6 +20,7 @@ export type BusinessFeatures = {
   allow_sale_notes: boolean;
   enable_customers: boolean;
   enable_credits: boolean;
+  enable_suppliers: boolean;
   enable_stock_adjustments: boolean;
   enable_multicurrency: boolean;
   enable_barcode_scanner: boolean;
@@ -51,8 +52,10 @@ export type Product = {
   low_stock_threshold: number;
   is_active: boolean;
   category_id: string | null;
+  supplier_id?: string | null;
   categories: { name: string } | null;
   created_at: string;
+  updated_at?: string;
 };
 
 export type PosProduct = Omit<Product, "cost_price" | "pricing_mode" | "markup_percent">;

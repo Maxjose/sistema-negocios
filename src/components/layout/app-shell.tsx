@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Bell, Boxes, ChartNoAxesCombined, ChevronDown, CircleDollarSign, Grid2X2, LayoutDashboard, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, ReceiptText, Settings, ShoppingCart, Store, UserCircle, UserRound, Users, X } from "lucide-react";
+import { Bell, Boxes, ChartNoAxesCombined, ChevronDown, CircleDollarSign, Grid2X2, LayoutDashboard, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, ReceiptText, Settings, ShoppingCart, Store, UserCircle, Truck, UserRound, Users, X } from "lucide-react";
 import { BrandMark } from "@/components/brand/brand-mark";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { InstallButton } from "@/components/pwa/install-button";
@@ -14,7 +14,7 @@ import { NotificationProvider, useNotifications } from "@/features/notices/notif
 import { NotificationAlerts } from "@/features/notices/notification-alerts";
 import { EMPTY_INBOX, type NoticeInbox } from "@/features/notices/types";
 
-type AppShellProps = { accentTheme?: AccentTheme; children: React.ReactNode; enableCredits?: boolean; enableCustomers?: boolean; notificationInbox?: NoticeInbox; notificationScope?: string; planDaysRemaining?: number | null; planTier?: "free" | "basic" | "premium" | "unlimited"; role: "owner" | "admin" | "seller"; title: string; userName: string };
+type AppShellProps = { accentTheme?: AccentTheme; children: React.ReactNode; enableCredits?: boolean; enableCustomers?: boolean; enableSuppliers?: boolean; notificationInbox?: NoticeInbox; notificationScope?: string; planDaysRemaining?: number | null; planTier?: "free" | "basic" | "premium" | "unlimited"; role: "owner" | "admin" | "seller"; title: string; userName: string };
 const ownerLinks = [
   { label: "Inicio", href: "/dashboard", icon: LayoutDashboard },
   { label: "Registrar venta", href: "/sales/new", icon: ShoppingCart },
@@ -83,11 +83,12 @@ function UserMenu({ planDaysRemaining = null, planTier = "unlimited", role, user
   );
 }
 
-export function AppShell({ accentTheme = "blue", children, enableCredits = false, enableCustomers = false, notificationInbox = EMPTY_INBOX, notificationScope = "", planDaysRemaining, planTier, role, title, userName }: AppShellProps) {
+export function AppShell({ accentTheme = "blue", children, enableCredits = false, enableCustomers = false, enableSuppliers = false, notificationInbox = EMPTY_INBOX, notificationScope = "", planDaysRemaining, planTier, role, title, userName }: AppShellProps) {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const links = role === "admin" ? adminLinks : role === "seller" ? [ownerLinks[1], { ...ownerLinks[2], label: "Mis ventas" }, { ...ownerLinks[5], label: "Mi cuenta" }] : [
     ...ownerLinks.slice(0, 4),
+    ...(enableSuppliers ? [{ label: "Proveedores", href: "/suppliers", icon: Truck }] : []),
     ...(enableCustomers ? [{ label: "Clientes", href: "/customers", icon: UserRound }] : []),
     ...(enableCredits ? [{ label: "Por cobrar", href: "/receivables", icon: CircleDollarSign }] : []),
     ...ownerLinks.slice(4),

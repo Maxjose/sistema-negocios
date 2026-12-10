@@ -10,11 +10,13 @@ import { ProductPresentations, RestockPresentationForm } from "@/features/catalo
 import { ProductImageForm } from "@/features/catalog/product-image-form";
 import { StockAdjustmentForm } from "@/features/catalog/stock-adjustment-form";
 import { createClient } from "@/lib/supabase/server";
+import { getSupplierOptions } from "@/features/suppliers/data";
 import { getPricingConfig } from "@/features/pricing/data";
 
 export default async function ProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const [product, categories, features, pricingConfig] = await Promise.all([getProduct(id), getCategories(), getBusinessFeatures(), getPricingConfig()]);
+  const suppliers = features.enable_suppliers ? await getSupplierOptions() : undefined;
   if (!product) notFound();
   const presentations = [...(product.product_presentations ?? [])].sort((a, b) =>
     a.units_per_presentation - b.units_per_presentation || a.name.localeCompare(b.name));
@@ -35,7 +37,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
       {largestPresentation && <span className="block text-xs">Equivale a {Math.floor(product.stock_quantity / largestPresentation.units_per_presentation)} × {largestPresentation.name} y {product.stock_quantity % largestPresentation.units_per_presentation} unid.</span>}
     </p>}</div></div>
     <div className="mt-7 grid gap-6 lg:grid-cols-[1fr_17rem]">
-      <section className="rounded-2xl border bg-surface p-5 sm:p-7"><ProductForm pricingConfig={pricingConfig} categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} product={product} useStock={features.use_stock} useStockAdjustments={features.enable_stock_adjustments} /></section>
+      <section className="rounded-2xl border bg-surface p-5 sm:p-7"><ProductForm pricingConfig={pricingConfig} categories={categories} enableBarcodeScanner={features.enable_barcode_scanner} suppliers={suppliers} product={product} useStock={features.use_stock} useStockAdjustments={features.enable_stock_adjustments} /></section>
       <div className="grid h-fit gap-6"><aside className="rounded-2xl border bg-surface p-5"><h3 className="font-bold">Fotografía</h3><p className="mb-4 mt-2 text-xs text-muted">Imagen visible en el catálogo de venta.</p><ProductImageForm productId={product.id} /></aside>{features.use_stock && features.enable_stock_adjustments && <aside className="rounded-2xl border bg-surface p-5"><h3 className="mb-4 font-bold">Ajustar existencia</h3><StockAdjustmentForm current={product.stock_quantity} productId={product.id} saleUnit={product.sale_unit} /></aside>}{features.use_stock && presentations.length > 0 && <aside className="rounded-2xl border bg-surface p-5"><h3 className="mb-4 font-bold">Reponer por empaque</h3><RestockPresentationForm presentations={presentations} productId={product.id} /></aside>}<ProductDeleteCard eligible={deleteEligible} productId={product.id} productName={product.name} /></div>
     </div>
     {product.sale_unit === "unit" && <ProductPresentations presentations={presentations} productId={product.id} />}

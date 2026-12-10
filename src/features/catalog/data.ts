@@ -55,7 +55,7 @@ export async function getBusinessFeatures(): Promise<BusinessFeatures> {
   const supabase = await ownerClient();
   const { data, error } = await supabase
     .from("businesses")
-    .select("use_stock, allow_discounts, allow_sale_notes, enable_customers, enable_credits, enable_stock_adjustments, enable_multicurrency, enable_barcode_scanner")
+    .select("use_stock, allow_discounts, allow_sale_notes, enable_customers, enable_credits, enable_suppliers, enable_stock_adjustments, enable_multicurrency, enable_barcode_scanner")
     .single();
   if (error) throw new Error(error.message);
   return data as BusinessFeatures;
@@ -66,7 +66,7 @@ export async function getProducts(): Promise<Product[]> {
   const { data, error } = await supabase
     .from("products")
     .select(
-      "id, name, sku, description, image_path, cost_price::text, sale_price::text, sale_unit, pricing_mode, markup_percent, stock_quantity, low_stock_threshold, is_active, category_id, categories(name), created_at, product_presentations(id, name, units_per_presentation, sale_price::text, barcode)",
+      "id, name, sku, description, image_path, cost_price::text, sale_price::text, sale_unit, pricing_mode, markup_percent, stock_quantity, low_stock_threshold, is_active, category_id, supplier_id, categories(name), created_at, updated_at, product_presentations(id, name, units_per_presentation, sale_price::text, barcode)",
     )
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
@@ -80,12 +80,13 @@ export async function getProduct(id: string): Promise<Product | null> {
 
 export async function getProductDeleteEligibility(productId: string) {
   const supabase = await ownerClient();
-  const [sales, adjustments] = await Promise.all([
+  const [sales, adjustments, purchases] = await Promise.all([
     supabase.from("sale_items").select("id", { count: "exact", head: true }).eq("product_id", productId),
     supabase.from("inventory_adjustments").select("id", { count: "exact", head: true }).eq("product_id", productId),
+    supabase.from("purchase_items").select("id", { count: "exact", head: true }).eq("product_id", productId),
   ]);
-  if (sales.error || adjustments.error) return null;
-  return sales.count === 0 && adjustments.count === 0;
+  if (sales.error || adjustments.error || purchases.error) return null;
+  return sales.count === 0 && adjustments.count === 0 && purchases.count === 0;
 }
 
 export async function getInventoryAdjustments(productId: string) {

@@ -25,7 +25,7 @@ export default async function OwnerLayout({
     : remainingPlanDays(profile.plan_expires_at);
 
   return (
-    <AppShell accentTheme={accentTheme} enableCredits={features.enable_credits} enableCustomers={features.enable_customers} notificationInbox={notificationInbox} notificationScope={profile.business_id ?? profile.id} planDaysRemaining={planDaysRemaining} planTier={profile.plan_tier ?? "free"} role="owner" title={profile.business_name ?? "Mi negocio"} userName={profile.full_name}>
+    <AppShell accentTheme={accentTheme} enableCredits={features.enable_credits} enableCustomers={features.enable_customers} enableSuppliers={features.enable_suppliers} notificationInbox={notificationInbox} notificationScope={profile.business_id ?? profile.id} planDaysRemaining={planDaysRemaining} planTier={profile.plan_tier ?? "free"} role="owner" title={profile.business_name ?? "Mi negocio"} userName={profile.full_name}>
       {children}
     </AppShell>
   );

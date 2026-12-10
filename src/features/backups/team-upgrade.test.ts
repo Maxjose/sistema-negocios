@@ -52,3 +52,21 @@ it("adapta el respaldo anterior a presentaciones sin cambiar su regla en bolíva
   expect(upgraded.data.sale_exchange_rates).toEqual([{ rounding_strategy: "item_ceil" }]);
   expect(original.schema).toBe("d".repeat(32));
 });
+
+it("restaura un respaldo anterior a proveedores con el módulo desactivado", () => {
+  const original = snapshot("e".repeat(32));
+  const supplierSchemas = { ...schemas, supplierPrevious: original.schema };
+  for (const table of ["suppliers", "purchases", "purchase_items", "payables", "payable_payments"] as const) {
+    delete original.data[table];
+  }
+  const upgraded = upgradeTeamSnapshot(original, supplierSchemas);
+  expect(upgraded.data.businesses[0].enable_suppliers).toBe(false);
+  expect(upgraded.data.products[0].supplier_id).toBeNull();
+  expect(upgraded.data.suppliers).toEqual([]);
+  expect(upgraded.data.payables).toEqual([]);
+  expect(original.data.businesses[0]).not.toHaveProperty("enable_suppliers");
+  delete upgraded.data.payable_payments;
+  expect(() => upgradeTeamSnapshot(upgraded, supplierSchemas)).toThrow("Faltan datos");
+  original.data.products[0].supplier_id = "forged";
+  expect(() => upgradeTeamSnapshot(original, supplierSchemas)).toThrow("incompatibles");
+});

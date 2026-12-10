@@ -15,6 +15,23 @@ type AppRelease = {
 // Versiones públicas, de más reciente a más antigua. Guía: docs/RELEASES.md.
 export const APP_RELEASES: readonly AppRelease[] = [
   {
+    version: "1.6.0",
+    date: "2026-12-09",
+    summary: "Gestiona proveedores, registra compras y lleva el saldo de tus facturas a crédito.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Proveedores y reposición",
+        description: "Vincula productos a su proveedor principal, consulta faltantes y prepara pedidos por WhatsApp.",
+      },
+      {
+        kind: "feature",
+        title: "Compras y cuentas por pagar",
+        description: "Registra facturas de contado o a crédito, actualiza existencias y costos, y controla vencimientos y abonos. El módulo se activa por negocio.",
+      },
+    ],
+  },
+  {
     version: "1.5.0",
     date: "2026-12-09",
     summary: "Vende productos por litro y registra precios de venta con hasta cuatro decimales.",

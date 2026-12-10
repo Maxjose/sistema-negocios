@@ -16,6 +16,7 @@ export type Business = {
   allow_sale_notes: boolean;
   enable_customers: boolean;
   enable_credits: boolean;
+  enable_suppliers: boolean;
   enable_stock_adjustments: boolean;
   enable_multicurrency: boolean;
   enable_barcode_scanner: boolean;

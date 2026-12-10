@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: 
 vi.mock("./barcode-sound", () => ({ playBarcodeSuccessSound: vi.fn(), prepareBarcodeSuccessSound: vi.fn() }));
 Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
 const product: Product = { id: "00000000-0000-4000-8000-000000000001", name: "Queso", pricing_mode: "fixed", markup_percent: null, sale_unit: "weight", cost_price: 6, sale_price: 10, stock_quantity: 2000, low_stock_threshold: 500, is_active: true, sku: null, description: null, image_path: null, category_id: null, categories: null, created_at: "2026-10-08" };
-const props = { products: [product], methods: [], customers: [], currencyConfig: { baseCurrency: "USD", enabled: false, currencies: [] }, features: { use_stock: true, allow_discounts: true, allow_sale_notes: true, enable_customers: false, enable_credits: false, enable_stock_adjustments: false, enable_multicurrency: false, enable_barcode_scanner: false } };
+const props = { products: [product], methods: [], customers: [], currencyConfig: { baseCurrency: "USD", enabled: false, currencies: [] }, features: { use_stock: true, allow_discounts: true, allow_sale_notes: true, enable_customers: false, enable_credits: false, enable_suppliers: false, enable_stock_adjustments: false, enable_multicurrency: false, enable_barcode_scanner: false } };
 afterEach(() => { cleanup(); sessionStorage.clear(); });
 
 describe("weighted cart", () => {

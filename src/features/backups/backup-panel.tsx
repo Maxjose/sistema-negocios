@@ -13,7 +13,7 @@ async function operation<T>(input: Record<string, unknown>): Promise<T> {
   if (!response.ok) throw new Error(data.error ?? "No se pudo completar la operación.");
   return data as T;
 }
-const countLabels: Record<string, string> = { businesses: "Negocios", profiles: "Perfiles incluidos", products: "Productos", sales: "Ventas", customers: "Clientes", receivables: "Cuentas por cobrar", receivable_payments: "Abonos" };
+const countLabels: Record<string, string> = { businesses: "Negocios", profiles: "Perfiles incluidos", products: "Productos", sales: "Ventas", customers: "Clientes", receivables: "Cuentas por cobrar", receivable_payments: "Abonos de clientes", suppliers: "Proveedores", purchases: "Compras", payables: "Cuentas por pagar", payable_payments: "Abonos a proveedores" };
 function date(value: string) { return new Date(value).toLocaleString("es-VE", { dateStyle: "medium", timeStyle: "short" }); }
 
 function RestoreDialog({ preview, busy, error, onClose, onRestore }: { preview: BackupPreview; busy: boolean; error: string | null; onClose: () => void; onRestore: (confirmation: string) => void }) {
@@ -26,7 +26,7 @@ function RestoreDialog({ preview, busy, error, onClose, onRestore }: { preview: 
     <p className="mt-2 break-words text-sm font-semibold">{preview.scope === "platform" ? "Todos los negocios" : preview.businesses[0]?.name}</p>
     <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border p-3 text-sm">{Object.entries(countLabels).map(([key, label]) => <div key={key}><span className="text-muted">{label}: </span><strong>{preview.counts[key] ?? 0}</strong></div>)}<div><span className="text-muted">Fotos y logos: </span><strong>{preview.assets}</strong></div></div>
     <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm leading-6">
-      Se reemplazarán los datos actuales por los de esta copia. Las ventas, productos y abonos posteriores pueden perderse. Primero se guardará un respaldo de seguridad y se pausarán temporalmente las escrituras de toda la aplicación.
+      Se reemplazarán los datos actuales por los de esta copia. Las ventas, compras, productos y abonos posteriores pueden perderse. Primero se guardará un respaldo de seguridad y se pausarán temporalmente las escrituras de toda la aplicación.
       {preview.scope === "platform" ? <p className="mt-2 font-semibold">Los negocios y propietarios creados después de esta copia quedarán inactivos.</p> : null}
     </div>
     <p className="mt-3 text-xs leading-5 text-muted">Se conservan las contraseñas, los super admins y el registro de actividad actual. No cierres esta ventana durante la restauración.</p>

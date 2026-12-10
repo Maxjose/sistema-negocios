@@ -12,11 +12,12 @@ import type { Category, Product } from "@/features/catalog/types";
 import { displayQuantity, fractionalMeasure, type SaleUnit } from "@/features/catalog/measurement";
 import { BarcodeScanner } from "@/features/sales/barcode-scanner";
 import { ProductPricingFields } from "@/features/pricing/product-pricing-fields";
+import type { SupplierOption } from "@/features/suppliers/types";
 import type { PricingConfig } from "@/features/pricing/types";
 
 const initialState: CatalogState = {};
 
-export function ProductForm({ categories, enableBarcodeScanner = false, onSuccess, product, pricingConfig, stayOnList = false, useStock, useStockAdjustments = false }: { categories: Category[]; enableBarcodeScanner?: boolean; onSuccess?: () => void; product?: Product; pricingConfig: PricingConfig; stayOnList?: boolean; useStock: boolean; useStockAdjustments?: boolean }) {
+export function ProductForm({ categories, enableBarcodeScanner = false, onSuccess, product, pricingConfig, stayOnList = false, suppliers, useStock, useStockAdjustments = false }: { categories: Category[]; enableBarcodeScanner?: boolean; onSuccess?: () => void; product?: Product; pricingConfig: PricingConfig; stayOnList?: boolean; suppliers?: SupplierOption[]; useStock: boolean; useStockAdjustments?: boolean }) {
   const [saleUnit, setSaleUnit] = useState<SaleUnit>(product?.sale_unit ?? "unit");
   const measure = fractionalMeasure(saleUnit);
   const [sku, setSku] = useState(product?.sku ?? "");
@@ -28,6 +29,7 @@ export function ProductForm({ categories, enableBarcodeScanner = false, onSucces
   }, initialState);
   return (
     <form action={action} className="space-y-6">
+      {product?.updated_at && <input name="updated_at" type="hidden" value={product.updated_at} />}
       {stayOnList && <input name="stay_on_list" type="hidden" value="true" />}
       <div className="grid gap-5 sm:grid-cols-2">
         <label className="sm:col-span-2"><span className="text-sm font-semibold">Nombre</span><input className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" defaultValue={product?.name} name="name" required /></label>
@@ -48,6 +50,17 @@ export function ProductForm({ categories, enableBarcodeScanner = false, onSucces
           </div>
         </div>
         <label><span className="text-sm font-semibold">Categoría</span><select className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" defaultValue={product?.category_id ?? ""} name="category_id"><option value="">Sin categoría</option>{categories.filter((item) => item.is_active || item.id === product?.category_id).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        {suppliers && (
+          <label>
+            <span className="text-sm font-semibold">Proveedor principal</span>
+            <select className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" defaultValue={product?.supplier_id ?? ""} name="supplier_id">
+              <option value="">Sin proveedor</option>
+              {suppliers.filter((supplier) => supplier.is_active || supplier.id === product?.supplier_id).map((supplier) => (
+                <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.is_active ? "" : " (inactivo)"}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="sm:col-span-2"><span className="text-sm font-semibold">Tipo de venta</span><select className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" disabled={Boolean(product)} onChange={(event) => setSaleUnit(event.target.value as SaleUnit)} value={saleUnit}><option value="unit">Por unidad</option><option value="weight">Por peso (precio por kilo)</option><option value="liter">Por litro (precio por litro)</option></select><input name="sale_unit" type="hidden" value={saleUnit} /><p className="mt-2 text-xs text-muted">{product ? "El tipo de venta se conserva para proteger las existencias y ventas anteriores." : saleUnit === "weight" ? "Introduce precios y existencias por kilogramo. Al vender puedes indicar gramos o kilos." : saleUnit === "liter" ? "Introduce precios y existencias por litro. Al vender puedes indicar mililitros o litros." : "Cada cantidad representa una unidad del producto."}</p></label>
         <ProductPricingFields saleUnit={saleUnit} config={pricingConfig} product={product} />
         {useStock ? <>{product && useStockAdjustments ? <input name="stock_quantity" type="hidden" value={displayQuantity(product.stock_quantity, saleUnit)} /> : <label><span className="text-sm font-semibold">Existencia actual{measure ? ` (${measure.large})` : ""}</span><input className="mt-2 h-11 w-full rounded-xl border bg-surface px-3" defaultValue={displayQuantity(product?.stock_quantity ?? 0, saleUnit)} key={saleUnit} min="0" name="stock_quantity" step={measure ? "0.001" : "1"} type="number" required /></label>}

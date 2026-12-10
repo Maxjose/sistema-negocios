@@ -209,6 +209,7 @@ const productSchema = z.object({
   sku: z.string().trim().max(80).optional(),
   description: z.string().trim().max(1000).optional(),
   category_id: z.union([z.literal(""), z.uuid()]),
+  supplier_id: z.union([z.literal(""), z.uuid()]).transform((value) => value || null).optional(),
   cost_price: productCostSchema,
   sale_price: salePriceSchema,
   stock_quantity: z.coerce.number().int().min(0),
@@ -236,6 +237,7 @@ function productInput(formData: FormData) {
     sku: formData.get("sku"),
     description: formData.get("description"),
     category_id: formData.get("category_id"),
+    supplier_id: formData.get("supplier_id") ?? undefined,
     cost_price: formData.get("cost_price"),
     sale_price: formData.get("pricing_mode") && formData.get("pricing_mode") !== "fixed" ? "0" : formData.get("sale_price"),
     stock_quantity: stock,
@@ -245,6 +247,9 @@ function productInput(formData: FormData) {
 }
 
 function productWriteError(error: { code?: string; message: string }) {
+  if (error.message.includes("SUPPLIER_UNAVAILABLE") || error.message.includes("SUPPLIERS_DISABLED") || error.message.includes("products_supplier_fk")) {
+    return "El proveedor seleccionado no está disponible para este negocio.";
+  }
   if (error.message.includes("CATALOG_BARCODE_IN_USE")) return "Este código de barras ya está en uso en una presentación.";
   if (error.message.includes("GLOBAL_MARKUP_NOT_CONFIGURED")) return "Configura primero el porcentaje global en Configuración → Precios.";
   if (error.message.includes("INVALID_MARKUP")) return "Revisa el porcentaje de incremento sobre el costo.";
@@ -289,8 +294,14 @@ export async function updateProduct(
   if (before.sale_unit !== parsed.data.sale_unit) return { error: "El tipo de venta no se puede cambiar después de crear el producto. Crea otro producto para usar una medida diferente." };
   const { data: business } = await supabase.from("businesses").select("enable_stock_adjustments").eq("id", businessId).single();
   const payload = { ...parsed.data, stock_quantity: business?.enable_stock_adjustments ? before.stock_quantity : parsed.data.stock_quantity, category_id: parsed.data.category_id || null, sku: parsed.data.sku || null, description: parsed.data.description || null };
-  const { data: saved, error } = await supabase.from("products").update(payload).eq("id", id).select().single();
+  const submittedVersion = formData.get("updated_at");
+  const expectedVersion = z.iso.datetime({ offset: true }).safeParse(submittedVersion ?? before.updated_at);
+  if (!expectedVersion.success) return { error: "Recarga el producto antes de guardar." };
+  // A purchase or sale recorded after the form opened may have changed stock or cost.
+  const { data: saved, error } = await supabase.from("products").update(payload)
+    .eq("id", id).eq("updated_at", expectedVersion.data).select().maybeSingle();
   if (error) return { error: productWriteError(error) };
+  if (!saved) return { error: "El producto cambió mientras lo editabas. Recarga la ficha para ver los datos actuales antes de guardar." };
   await audit({ action: before.stock_quantity !== payload.stock_quantity ? "product.stock_updated" : "product.updated", type: "product", id, businessId, actorId: profile.id, before, after: saved });
   revalidatePath("/products");
   revalidatePath(`/products/${id}`);
@@ -302,7 +313,7 @@ export async function deleteProduct(id: string): Promise<CatalogState> {
   const { businessId, supabase } = await context();
   if (!z.uuid().safeParse(id).success) return { error: "El producto no existe." };
 
-  const historyError = "El producto tiene ventas o ajustes de inventario. Puedes cambiar su estado a Inactivo.";
+  const historyError = "El producto tiene ventas, compras o ajustes de inventario. Puedes cambiar su estado a Inactivo.";
   const eligible = await getProductDeleteEligibility(id);
   if (eligible === false) return { error: historyError };
   if (eligible === null) return { error: "No se pudo comprobar el historial. Intenta nuevamente." };

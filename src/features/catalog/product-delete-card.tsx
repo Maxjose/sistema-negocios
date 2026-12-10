@@ -19,7 +19,7 @@ export function ProductDeleteCard({ eligible, productId, productName }: {
       {eligible !== true && (
         <p className="mt-2 text-xs text-muted">
           {eligible === false
-            ? "Este producto tiene ventas o ajustes de inventario. Puedes cambiar su estado a Inactivo."
+            ? "Este producto tiene ventas, compras o ajustes de inventario. Puedes cambiar su estado a Inactivo."
             : "No se pudo comprobar el historial. Recarga la página para volver a intentarlo."}
         </p>
       )}
