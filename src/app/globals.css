@@ -159,3 +159,23 @@ button:active:not([data-no-press]), a:active:not([data-no-press]) { transform: s
     animation: none;
   }
 }
+
+/* Barra de desplazamiento sutil que sigue los colores del negocio y el tema */
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--muted) 45%, transparent);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active {
+  background-color: var(--brand);
+  border-width: 1px;
+}
+
+/* Firefox: no admite los selectores anteriores */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+}
