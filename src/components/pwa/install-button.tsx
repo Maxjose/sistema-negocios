@@ -11,7 +11,7 @@ function installPlatform(): InstallPlatform {
   return ios ? "ios" : /Android/i.test(navigator.userAgent) ? "android" : "desktop";
 }
 
-export function InstallButton() {
+export function InstallButton({ compactOnMobile = false }: { compactOnMobile?: boolean }) {
   const { installed, requestInstall } = useAppInstall();
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -34,7 +34,7 @@ export function InstallButton() {
 
   return <>
     <button aria-label="Instalar aplicación" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border bg-surface px-2.5 text-xs font-semibold text-muted transition hover:bg-accent hover:text-brand disabled:opacity-60 sm:px-3 sm:text-sm" disabled={busy} onClick={install} type="button">
-      <Download aria-hidden="true" className="size-4" /><span>{busy ? "Abriendo…" : "Instalar"}</span>
+      <Download aria-hidden="true" className="size-4" /><span className={compactOnMobile ? "hidden sm:inline" : undefined}>{busy ? "Abriendo…" : "Instalar"}</span>
     </button>
     <dialog aria-describedby={`${id}-description`} aria-labelledby={`${id}-title`} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-3xl border bg-surface p-6 text-foreground shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-sm" onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }} ref={dialog}>
       <div className="flex items-start justify-between gap-3">

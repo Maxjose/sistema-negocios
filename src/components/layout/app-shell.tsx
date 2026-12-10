@@ -14,7 +14,7 @@ import { NotificationProvider, useNotifications } from "@/features/notices/notif
 import { NotificationAlerts } from "@/features/notices/notification-alerts";
 import { EMPTY_INBOX, type NoticeInbox } from "@/features/notices/types";
 
-type AppShellProps = { accentTheme?: AccentTheme; children: React.ReactNode; enableCredits?: boolean; enableCustomers?: boolean; enableSuppliers?: boolean; notificationInbox?: NoticeInbox; notificationScope?: string; planDaysRemaining?: number | null; planTier?: "free" | "basic" | "premium" | "unlimited"; role: "owner" | "admin" | "seller"; title: string; userName: string };
+type AppShellProps = { accentTheme?: AccentTheme; children: React.ReactNode; enableCredits?: boolean; enableCustomers?: boolean; enableSuppliers?: boolean; exchangeRate?: React.ReactNode; notificationInbox?: NoticeInbox; notificationScope?: string; planDaysRemaining?: number | null; planTier?: "free" | "basic" | "premium" | "unlimited"; role: "owner" | "admin" | "seller"; title: string; userName: string };
 const ownerLinks = [
   { label: "Inicio", href: "/dashboard", icon: LayoutDashboard },
   { label: "Registrar venta", href: "/sales/new", icon: ShoppingCart },
@@ -83,7 +83,7 @@ function UserMenu({ planDaysRemaining = null, planTier = "unlimited", role, user
   );
 }
 
-export function AppShell({ accentTheme = "blue", children, enableCredits = false, enableCustomers = false, enableSuppliers = false, notificationInbox = EMPTY_INBOX, notificationScope = "", planDaysRemaining, planTier, role, title, userName }: AppShellProps) {
+export function AppShell({ accentTheme = "blue", children, enableCredits = false, enableCustomers = false, enableSuppliers = false, exchangeRate, notificationInbox = EMPTY_INBOX, notificationScope = "", planDaysRemaining, planTier, role, title, userName }: AppShellProps) {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const links = role === "admin" ? adminLinks : role === "seller" ? [ownerLinks[1], { ...ownerLinks[2], label: "Mis ventas" }, { ...ownerLinks[5], label: "Mi cuenta" }] : [
@@ -111,7 +111,7 @@ export function AppShell({ accentTheme = "blue", children, enableCredits = false
       <div className="flex h-dvh min-w-0 flex-col overflow-hidden">
         <header className="z-10 flex h-16 shrink-0 items-center justify-between gap-2 border-b bg-surface/95 px-4 backdrop-blur sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3"><BrandMark compact className="shrink-0 lg:hidden" /><h1 className="truncate text-lg font-bold tracking-tight">{title}</h1></div>
-          <div className="flex shrink-0 items-center gap-2"><InstallButton /><ThemeToggle /><UserMenu planDaysRemaining={planDaysRemaining} planTier={planTier} role={role} userName={userName} /></div>
+          <div className={cn("flex shrink-0 items-center", exchangeRate ? "gap-1 sm:gap-2" : "gap-2")}><InstallButton compactOnMobile={Boolean(exchangeRate)} />{exchangeRate}<ThemeToggle /><UserMenu planDaysRemaining={planDaysRemaining} planTier={planTier} role={role} userName={userName} /></div>
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8">{role === "owner" && <NotificationAlerts />}{children}</main>
       </div>
