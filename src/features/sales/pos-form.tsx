@@ -67,6 +67,7 @@ export function PosForm({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const categoriesRef = useRef<HTMLDivElement>(null);
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [catalogView, setCatalogView] = useState<"grid" | "list">("grid");
@@ -229,6 +230,28 @@ export function PosForm({
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, []);
+  useEffect(() => {
+    const row = categoriesRef.current;
+    if (!row) return;
+
+    const scrollCategories = (event: WheelEvent) => {
+      if (!event.cancelable || event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      const maxScroll = row.scrollWidth - row.clientWidth;
+      if (maxScroll <= 0) return;
+
+      let distance = event.deltaY;
+      if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) distance *= 16;
+      if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) distance *= row.clientWidth;
+
+      const next = Math.max(0, Math.min(maxScroll, row.scrollLeft + distance));
+      if (next === row.scrollLeft) return;
+      event.preventDefault();
+      row.scrollLeft = next;
+    };
+
+    row.addEventListener("wheel", scrollCategories, { passive: false });
+    return () => row.removeEventListener("wheel", scrollCategories);
+  }, []);
   const setQuantity = useCallback((product: PosProduct, quantity: number, presentation?: ProductPresentation) => {
     const factor = presentation?.units_per_presentation ?? 1;
     if (checkoutLock.current || !Number.isSafeInteger(quantity) || quantity * factor > maxBaseQuantity) return false;
@@ -328,7 +351,7 @@ export function PosForm({
           )}
         </div>
         <div className="mt-3 flex items-center gap-2">
-          <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1">
+          <div aria-label="Categorías de productos" className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1" ref={categoriesRef} role="group">
             <button className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${!category ? "bg-brand text-white" : "border bg-surface"}`} onClick={() => setCategory("")} type="button">Todos</button>
             {categories.map((name) => <button className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${category === name ? "bg-brand text-white" : "border bg-surface"}`} key={name} onClick={() => setCategory(name)} type="button">{name}</button>)}
           </div>

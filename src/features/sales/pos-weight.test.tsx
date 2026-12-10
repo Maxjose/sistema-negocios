@@ -285,3 +285,34 @@ describe("efectivo y vuelto multimoneda en caja", () => {
     ]);
   });
 });
+
+it("uses the mouse wheel for categories only while the row can scroll in that direction", () => {
+  render(<PosForm {...props} />);
+  const categories = screen.getByRole("group", { name: "Categorías de productos" });
+  Object.defineProperties(categories, {
+    clientWidth: { value: 200 },
+    scrollWidth: { value: 400, configurable: true },
+  });
+  const wheel = (deltaY: number, options: WheelEventInit = {}) =>
+    new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY, ...options });
+
+  expect(screen.getByPlaceholderText(/Buscar producto/).dispatchEvent(wheel(60))).toBe(true);
+  expect(categories.dispatchEvent(wheel(-60))).toBe(true);
+  expect(categories.dispatchEvent(wheel(60))).toBe(false);
+  expect(categories.scrollLeft).toBe(60);
+
+  expect(categories.dispatchEvent(wheel(0, { deltaX: 20 }))).toBe(true);
+  expect(categories.dispatchEvent(wheel(40, { ctrlKey: true }))).toBe(true);
+  expect(categories.scrollLeft).toBe(60);
+  expect(categories.dispatchEvent(wheel(-30))).toBe(false);
+  expect(categories.scrollLeft).toBe(30);
+
+  expect(categories.dispatchEvent(wheel(200))).toBe(false);
+  expect(categories.scrollLeft).toBe(200);
+  expect(categories.dispatchEvent(wheel(60))).toBe(true);
+
+  categories.scrollLeft = 0;
+  Object.defineProperty(categories, "scrollWidth", { value: 200 });
+  expect(categories.dispatchEvent(wheel(60))).toBe(true);
+  expect(categories.scrollLeft).toBe(0);
+});
