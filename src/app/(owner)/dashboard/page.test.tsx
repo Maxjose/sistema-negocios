@@ -22,6 +22,7 @@ const report: BusinessReport = {
 
 vi.mock("@/features/catalog/data", () => ({
   getBusinessFeatures: async () => ({ use_stock: getStockEnabled() }),
+  getActiveProductCount: async () => 9,
 }));
 vi.mock("@/features/reports/data", () => ({ getBusinessReport: async () => report }));
 vi.mock("@/features/sales/data", () => ({
@@ -31,7 +32,7 @@ vi.mock("@/features/sales/data", () => ({
 afterEach(cleanup);
 
 describe("Inicio", () => {
-  it("shows three daily metrics and two links to stock alerts", async () => {
+  it("shows three daily metrics and three inventory links", async () => {
     getStockEnabled.mockReturnValue(true);
     render(await DashboardPage({ searchParams: Promise.resolve({}) }));
 
@@ -41,7 +42,8 @@ describe("Inicio", () => {
     expect(summary.getByRole("link", { name: /ver reporte completo/i }).getAttribute("href")).toBe("/reports");
 
     const inventory = within(screen.getByRole("region", { name: "Inventario" }));
-    expect(inventory.getAllByRole("link")).toHaveLength(2);
+    expect(inventory.getAllByRole("link")).toHaveLength(3);
+    expect(inventory.getByRole("link", { name: "Productos activos 9" }).getAttribute("href")).toBe("/products?active=1");
     expect(inventory.getByRole("link", { name: "Productos sin stock 3" }).getAttribute("href")).toBe("/products?stock=out&active=1");
     expect(inventory.getByRole("link", { name: "Productos con bajo stock 2" }).getAttribute("href")).toBe("/products?stock=low&active=1");
   });

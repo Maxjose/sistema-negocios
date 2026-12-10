@@ -44,7 +44,8 @@ export function ProductsStatsPanel({ children, scope, subtitle, summary, title }
           aria-describedby={`${panelId}-summary`}
           aria-expanded={expanded}
           aria-labelledby={`${panelId}-title`}
-          className="flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left hover:bg-background focus-visible:outline-2 focus-visible:outline-brand sm:px-5"
+          data-no-press=""
+          className="flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-colors hover:bg-background active:bg-background focus-visible:outline-2 focus-visible:outline-brand sm:px-5"
           onClick={toggle}
           type="button"
         >

@@ -127,7 +127,7 @@ select option {
 }
 
 button, a { -webkit-tap-highlight-color: transparent; }
-button:active, a:active { transform: scale(0.985); }
+button:active:not([data-no-press]), a:active:not([data-no-press]) { transform: scale(0.985); }
 
 ::selection {
   background: var(--accent);

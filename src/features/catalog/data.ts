@@ -62,6 +62,16 @@ export async function getBusinessFeatures(): Promise<BusinessFeatures> {
   return data as BusinessFeatures;
 }
 
+export async function getActiveProductCount(): Promise<number> {
+  const supabase = await ownerClient();
+  const { count, error } = await supabase
+    .from("products")
+    .select("id", { count: "exact", head: true })
+    .eq("is_active", true);
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
 export async function getProducts({ all = false } = {}): Promise<Product[]> {
   const supabase = await ownerClient();
   const selectProducts = () => supabase

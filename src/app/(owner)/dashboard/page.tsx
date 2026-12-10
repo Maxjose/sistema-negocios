@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
-import { getBusinessFeatures } from "@/features/catalog/data";
+import { getActiveProductCount, getBusinessFeatures } from "@/features/catalog/data";
 import { getBusinessReport } from "@/features/reports/data";
 import { resolvePeriod } from "@/features/reports/period";
 import { ReportView } from "@/features/reports/report-view";
@@ -21,14 +21,16 @@ export default async function DashboardPage({
     defaultPeriod: "today",
     timeZone: business.timezone || "America/Caracas",
   });
-  const [report, previous] = await Promise.all([
+  const [report, previous, activeProducts] = await Promise.all([
     getBusinessReport(range.from, range.to),
     getBusinessReport(range.previousFrom, range.previousTo),
+    features.use_stock ? getActiveProductCount() : Promise.resolve(0),
   ]);
   const daily = range.period === "today";
   const inventoryCards = [
-    { label: "Productos sin stock", count: report.inventory.out_of_stock, stock: "out", color: "text-red-700" },
-    { label: "Productos con bajo stock", count: report.inventory.low_stock, stock: "low", color: "text-amber-700" },
+    { label: "Productos activos", count: activeProducts, href: "/products?active=1", color: "text-foreground" },
+    { label: "Productos sin stock", count: report.inventory.out_of_stock, href: "/products?stock=out&active=1", color: "text-red-700" },
+    { label: "Productos con bajo stock", count: report.inventory.low_stock, href: "/products?stock=low&active=1", color: "text-amber-700" },
   ];
 
   return (
@@ -50,12 +52,12 @@ export default async function DashboardPage({
       {features.use_stock && (
         <section aria-labelledby="inventory-heading">
           <h2 className="text-xl font-bold" id="inventory-heading">Inventario</h2>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {inventoryCards.map(({ label, count, stock, color }) => (
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            {inventoryCards.map(({ label, count, href, color }) => (
               <Link
                 className="flex items-center justify-between gap-3 rounded-2xl border bg-surface p-5 hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                href={`/products?stock=${stock}&active=1`}
-                key={stock}
+                href={href}
+                key={href}
               >
                 <div>
                   <p className="text-sm text-muted">{label}</p>
