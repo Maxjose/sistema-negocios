@@ -4,6 +4,7 @@ import { cache } from "react";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { readAll } from "@/lib/supabase/read-all";
 import { createClient } from "@/lib/supabase/server";
 import { resolvePeriod } from "@/features/reports/period";
 import type { SaleUnit } from "@/features/catalog/measurement";
@@ -23,20 +24,6 @@ export const getSuppliersContext = cache(async () => {
 const supplierFields = "id, name, is_active, contact_name, tax_id, phone, email, address, notes";
 const purchaseFields = "id, invoice_number, purchased_on, payment_type, notes, currency_code, total::text, suppliers(id, name)";
 const payableFields = `id, due_date, total::text, balance::text, purchases!inner(${purchaseFields})`;
-
-const batchSize = 500;
-
-async function readAll<T>(
-  load: (start: number, end: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>,
-): Promise<T[]> {
-  const rows: T[] = [];
-  for (let start = 0; ; start += batchSize) {
-    const { data, error } = await load(start, start + batchSize - 1);
-    if (error || !data) throw new Error(error?.message ?? "No se pudieron cargar los registros.");
-    rows.push(...data as T[]);
-    if (data.length < batchSize) return rows;
-  }
-}
 
 export const getSupplierOptions = cache(async (): Promise<SupplierOption[]> => {
   const { supabase } = await getSuppliersContext();

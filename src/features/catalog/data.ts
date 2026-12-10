@@ -1,6 +1,7 @@
 import "server-only";
 
 import { requireRole } from "@/lib/auth/session";
+import { readAll } from "@/lib/supabase/read-all";
 import { createClient } from "@/lib/supabase/server";
 import type {
   Category,
@@ -61,14 +62,18 @@ export async function getBusinessFeatures(): Promise<BusinessFeatures> {
   return data as BusinessFeatures;
 }
 
-export async function getProducts(): Promise<Product[]> {
+export async function getProducts({ all = false } = {}): Promise<Product[]> {
   const supabase = await ownerClient();
-  const { data, error } = await supabase
+  const selectProducts = () => supabase
     .from("products")
     .select(
       "id, name, sku, description, image_path, cost_price::text, sale_price::text, sale_unit, pricing_mode, markup_percent, stock_quantity, low_stock_threshold, is_active, category_id, supplier_id, categories(name), created_at, updated_at, product_presentations(id, name, units_per_presentation, sale_price::text, barcode)",
     )
     .order("created_at", { ascending: false });
+  if (all) {
+    return readAll((start, end) => selectProducts().order("id").range(start, end));
+  }
+  const { data, error } = await selectProducts();
   if (error) throw new Error(error.message);
   return data as unknown as Product[];
 }
