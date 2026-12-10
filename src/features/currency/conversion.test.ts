@@ -80,4 +80,38 @@ describe("sale exchange rounding", () => {
       expect(url.searchParams.get("text")).toContain(formatCurrencyAmount(amount, "VES"));
     }
   });
+
+  it("muestra solo vuelto en USD cuando se cobra en dólares y vuelto en bolívares cuando se cobra en Efectivo Bs", () => {
+    const usdText = new URL(invoiceWhatsappUrl({
+      businessName: "Tienda",
+      currency: "USD",
+      customerName: "Ana",
+      date: "10 de diciembre",
+      items: [{ name: "Café", quantity: 1, subtotal: 10 }],
+      paymentMethod: "Efectivo USD",
+      phone: "584121234567",
+      saleNumber: 12,
+      total: 10,
+      equivalents: [{ currency: "VES", amount: 452 }],
+      cashPayments: [{ method: "Efectivo USD", received: 20, change: 10, currency: "USD" }],
+    })).searchParams.get("text")!;
+    expect(usdText).toContain("Efectivo USD: recibido");
+    expect(usdText).toContain("vuelto USD");
+    expect(usdText).not.toContain("Equivalente vuelto");
+
+    const vesText = new URL(invoiceWhatsappUrl({
+      businessName: "Tienda",
+      currency: "USD",
+      customerName: "Ana",
+      date: "10 de diciembre",
+      items: [{ name: "Café", quantity: 1, subtotal: 10 }],
+      paymentMethod: "Efectivo Bs",
+      phone: "584121234567",
+      saleNumber: 13,
+      total: 10,
+      equivalents: [{ currency: "VES", amount: 452 }],
+      cashPayments: [{ method: "Efectivo Bs", received: 500, change: 48, currency: "VES" }],
+    })).searchParams.get("text")!;
+    expect(vesText).toContain(`recibido ${formatCurrencyAmount(500, "VES")} · vuelto ${formatCurrencyAmount(48, "VES")}`);
+  });
 });

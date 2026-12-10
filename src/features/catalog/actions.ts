@@ -122,6 +122,28 @@ export async function updateCategory(id: string, formData: FormData) {
   revalidatePath("/settings");
 }
 
+async function parsePaymentCash(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  businessId: string,
+  formData: FormData,
+): Promise<{ is_cash: boolean; cash_currency: string | null } | { error: string }> {
+  const isCash = formData.get("is_cash") === "on";
+  if (!isCash) return { is_cash: false, cash_currency: null };
+  const raw = String(formData.get("cash_currency") ?? "").trim().toUpperCase();
+  if (!raw) return { is_cash: true, cash_currency: null };
+  if (!/^[A-Z]{3}$/.test(raw)) return { error: "Moneda de efectivo inválida." };
+  const [{ data: business, error: businessError }, { data: currencies, error: currencyError }] = await Promise.all([
+    supabase.from("businesses").select("currency_code, enable_multicurrency").eq("id", businessId).single(),
+    supabase.from("business_currencies").select("currency_code").eq("business_id", businessId),
+  ]);
+  if (businessError || !business || currencyError) return { error: "No se pudo verificar la moneda del negocio." };
+  if (raw === business.currency_code) return { is_cash: true, cash_currency: null };
+  if (!business.enable_multicurrency || !(currencies ?? []).some((item) => item.currency_code === raw)) {
+    return { error: "La moneda seleccionada no está disponible para este negocio." };
+  }
+  return { is_cash: true, cash_currency: raw };
+}
+
 export async function createPaymentMethod(
   _state: CatalogState,
   formData: FormData,
@@ -132,7 +154,9 @@ export async function createPaymentMethod(
     display_order: formData.get("display_order") || 0,
   });
   if (!parsed.success) return { error: "Revisa los datos del método." };
-  const payment = { ...parsed.data, is_cash: formData.get("is_cash") === "on" };
+  const cash = await parsePaymentCash(supabase, businessId, formData);
+  if ("error" in cash) return { error: cash.error };
+  const payment = { ...parsed.data, ...cash };
   const { data, error } = await supabase
     .from("payment_methods")
     .insert({ ...payment, business_id: businessId })
@@ -141,6 +165,7 @@ export async function createPaymentMethod(
   if (error || !data) return { error: error?.message ?? "No se pudo crear." };
   await audit({ action: "payment_method.created", type: "payment_method", id: data.id, businessId, actorId: profile.id, after: payment });
   revalidatePath("/settings");
+  revalidatePath("/sales/new");
   return { success: "Método de pago creado." };
 }
 
@@ -176,7 +201,9 @@ export async function updatePaymentMethod(id: string, formData: FormData) {
     display_order: formData.get("display_order") || 0,
   });
   if (!parsed.success) throw new Error("Datos de método inválidos.");
-  const payment = { ...parsed.data, is_cash: formData.get("is_cash") === "on" };
+  const cash = await parsePaymentCash(supabase, businessId, formData);
+  if ("error" in cash) throw new Error(cash.error);
+  const payment = { ...parsed.data, ...cash };
   const { error } = await supabase
     .from("payment_methods")
     .update(payment)
@@ -184,6 +211,7 @@ export async function updatePaymentMethod(id: string, formData: FormData) {
   if (error) throw new Error(error.message);
   await audit({ action: "payment_method.updated", type: "payment_method", id, businessId, actorId: profile.id, after: payment });
   revalidatePath("/settings");
+  revalidatePath("/sales/new");
 }
 
 export async function reorderSettings(kind: "categories" | "payment_methods", orderedIds: string[]) {

@@ -106,17 +106,23 @@ const addCoffee = () => fireEvent.click(screen.getByRole("button", { name: /Caf�
 it("restores both drafts after remount and isolates them by business and user", () => {
   const first = render(<PosForm {...cartProps} draftScope="store-a:user-a" />);
   addCoffee();
+  expect(screen.queryByLabelText("Nota")).toBeNull();
+  expect(screen.queryByLabelText("Descuento")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Nota" }));
+  fireEvent.click(screen.getByRole("button", { name: "Descuento" }));
   fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Pedido grande" } });
   fireEvent.change(screen.getByLabelText("Descuento"), { target: { value: "2" } });
   fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "cash" } });
   fireEvent.change(screen.getByLabelText(/Efectivo recibido/), { target: { value: "20" } });
   selectSale(2);
   addCoffee();
-  expect((screen.getByLabelText("Nota") as HTMLTextAreaElement).value).toBe("");
+  expect(screen.queryByLabelText("Nota")).toBeNull();
+  expect(screen.queryByLabelText("Descuento")).toBeNull();
   first.unmount();
 
   const restored = render(<PosForm {...cartProps} draftScope="store-a:user-a" />);
   expect(screen.getByRole("button", { name: /^Venta 2 / }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByLabelText("Nota")).toBeNull();
   selectSale(1);
   expect((screen.getByLabelText("Nota") as HTMLTextAreaElement).value).toBe("Pedido grande");
   expect((screen.getByLabelText("Descuento") as HTMLInputElement).value).toBe("2");
@@ -134,6 +140,7 @@ it("keeps both drafts on a checkout error and clears only the confirmed draft", 
     .mockResolvedValueOnce({ saleId: "demo" });
   render(<PosForm {...cartProps} demo confirmAction={confirm} />);
   addCoffee();
+  fireEvent.click(screen.getByRole("button", { name: "Nota" }));
   fireEvent.change(screen.getByLabelText("Nota"), { target: { value: "Conservar" } });
   selectSale(2);
   addCoffee();
@@ -146,6 +153,8 @@ it("keeps both drafts on a checkout error and clears only the confirmed draft", 
   expect(screen.getByRole("button", { name: "Venta 2 Vacía" })).toBeTruthy();
   expect((screen.getByLabelText("Nota") as HTMLTextAreaElement).value).toBe("Conservar");
   expect(confirm.mock.calls[1][1].get("cart_slot")).toBe("1");
+  expect(confirm.mock.calls[1][1].get("discount")).toBe("0");
+  expect(confirm.mock.calls[1][1].get("note")).toBe("");
 });
 
 it("marks an item when stock falls while a draft is open", async () => {
@@ -199,6 +208,80 @@ describe("presentaciones de venta", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(JSON.parse(container.querySelector<HTMLInputElement>('input[name="items"]')!.value)).toMatchObject([
       { product_id: unit.id, quantity: 1, presentation_id: pack.id, units_per_presentation: 20 },
+    ]);
+  });
+});
+
+describe("efectivo y vuelto multimoneda en caja", () => {
+  const vesConfig = {
+    baseCurrency: "USD",
+    enabled: true,
+    currencies: [{
+      id: "ves",
+      currency_code: "VES",
+      is_enabled: true,
+      rate_mode: "manual" as const,
+      manual_rate: 45.2,
+      adjustment_percent: 0,
+      rounding_increment: 1,
+      display_order: 0,
+      automatic_rate: null,
+      automatic_source: null,
+      automatic_effective_date: null,
+      automatic_status: null,
+      effective_rate: 45.2,
+    }],
+  };
+  const multiMethods = [
+    { id: "cash-usd", name: "Efectivo USD", is_cash: true, cash_currency: null, is_active: true, display_order: 0 },
+    { id: "cash-ves", name: "Efectivo Bs", is_cash: true, cash_currency: "VES", is_active: true, display_order: 1 },
+    { id: "pm", name: "Pago Móvil", is_cash: false, cash_currency: null, is_active: true, display_order: 2 },
+  ];
+
+  it("muestra equivalente en bolívares al cobrar en Efectivo USD y cobra en bolívares al elegir Efectivo Bs", () => {
+    const { container } = render(
+      <PosForm {...cartProps} currencyConfig={vesConfig} methods={multiMethods} />,
+    );
+    addCoffee();
+
+    fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "cash-usd" } });
+    fireEvent.change(screen.getByLabelText("Efectivo recibido (USD)"), { target: { value: "20" } });
+    expect(screen.getByText(/Vuelto:.*10,00/)).toBeTruthy();
+    expect(screen.getByText(/Equivalente vuelto:.*452,00/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "cash-ves" } });
+    expect(screen.getByText(/Por cobrar en efectivo:/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Efectivo recibido (VES)"), { target: { value: "400" } });
+    expect(screen.getByText(/Faltan.*52,00/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("Efectivo recibido (VES)"), { target: { value: "500" } });
+    expect(screen.getByText(/Vuelto:.*48,00/)).toBeTruthy();
+    expect(screen.getByText(/Referencia:.*1,06/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(false);
+    expect(JSON.parse(container.querySelector<HTMLInputElement>('input[name="payments"]')!.value)).toEqual([
+      { payment_method_id: "cash-ves", amount: 10, cash_received: 500, cash_currency: "VES" },
+    ]);
+  });
+
+  it("calcula automáticamente en bolívares el resto pendiente al combinar Efectivo USD con Efectivo Bs", () => {
+    const { container } = render(
+      <PosForm {...cartProps} currencyConfig={vesConfig} methods={multiMethods} />,
+    );
+    addCoffee();
+    fireEvent.change(screen.getByLabelText("Método de pago"), { target: { value: "cash-usd" } });
+    fireEvent.click(screen.getByRole("button", { name: /Combinar otro método/ }));
+    fireEvent.change(screen.getByLabelText("Método de pago 2"), { target: { value: "cash-ves" } });
+    fireEvent.change(screen.getByLabelText("Monto aplicado"), { target: { value: "6" } });
+
+    // Remaining USD 4.00 at 45.20 rounded up to 1 Bs = Bs 181,00
+    expect(screen.getByText(/181,00/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Efectivo recibido (VES)"), { target: { value: "200" } });
+    expect(screen.getByText(/Vuelto:.*19,00/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar venta" }).disabled).toBe(false);
+    expect(JSON.parse(container.querySelector<HTMLInputElement>('input[name="payments"]')!.value)).toEqual([
+      { payment_method_id: "cash-usd", amount: 6 },
+      { payment_method_id: "cash-ves", amount: 4, cash_received: 200, cash_currency: "VES" },
     ]);
   });
 });

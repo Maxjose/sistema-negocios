@@ -20,7 +20,8 @@ import { formatMoney, formatUnitPrice } from "@/lib/money";
 import type { SaleCustomer } from "@/features/customers/types";
 import type { CurrencyDisplayConfig } from "@/features/currency/types";
 import { CurrencyEquivalents } from "@/features/currency/currency-equivalents";
-import { activeConversionRates, convertLineAmount, convertSaleEquivalent } from "@/features/currency/conversion";
+import { activeConversionRates, convertLineAmount, convertSaleEquivalent, formatCurrencyAmount } from "@/features/currency/conversion";
+import { formatCashAmount, resolveCashPayment } from "@/features/sales/cash-change";
 import { cn } from "@/lib/utils";
 import { BarcodeScanner, type BarcodeFeedback } from "@/features/sales/barcode-scanner";
 import { findSaleOptionByBarcode } from "@/features/sales/barcode";
@@ -70,6 +71,7 @@ export function PosForm({
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [catalogView, setCatalogView] = useState<"grid" | "list">("grid");
   const [barcodeFeedback, setBarcodeFeedback] = useState<BarcodeFeedback | null>(null);
+  const [openExtras, setOpenExtras] = useState<Record<CartSlot, { discount?: boolean; note?: boolean }>>({ 0: {}, 1: {} });
   const checkoutLock = useRef(false);
   const [state, action, pending] = useActionState(async (_previous: CheckoutState, form: FormData): Promise<CheckoutState> => {
     const slot = form.get("cart_slot") === "1" ? 1 : 0;
@@ -84,6 +86,7 @@ export function PosForm({
       const other = slot === 0 ? 1 : 0;
       const resume = store.getSnapshot().drafts[other].items.length ? other : undefined;
       store.clear(slot, resume ?? slot);
+      setOpenExtras((current) => ({ ...current, [slot]: {} }));
       if (demo) {
         setMobileCartOpen(false);
         return { demoComplete: true, slot, resume };
@@ -125,25 +128,74 @@ export function PosForm({
     amount: convertSaleEquivalent({ lines, total, discount: Math.max(0, discount) }, rate, rate.currency === "VES" ? "item_ceil" : "total_nearest"),
   }));
   const activeMethods = methods.filter((method) => method.is_active);
-  const cashMethods = new Set(activeMethods.filter((method) => method.is_cash).map((method) => method.id));
-  const cashRows = payments.filter((payment) => cashMethods.has(payment.payment_method_id));
-  const nonCashCents = payments.reduce((sum, payment) => sum + (cashMethods.has(payment.payment_method_id) ? 0 : toCents(payment.amount)), 0);
-  const paymentDetails = payments.map((payment) => {
-    const isCash = cashMethods.has(payment.payment_method_id);
-    const autoAmount = payments.length === 1 || (isCash && cashRows.length === 1);
-    const netCents = payments.length === 1 ? toCents(total)
-      : autoAmount ? Math.max(0, toCents(total) - nonCashCents) : toCents(payment.amount);
-    const received = isCash && payment.cash_received ? Number(payment.cash_received) : undefined;
-    return { isCash, autoAmount, netCents, received };
+  const methodById = new Map(activeMethods.map((method) => [method.id, method]));
+  const cashIndices = payments.flatMap((payment, index) =>
+    methodById.get(payment.payment_method_id)?.is_cash ? [index] : [],
+  );
+  const secondaryCashIndices = cashIndices.filter((index) => {
+    const methodCurrency = methodById.get(payments[index].payment_method_id)?.cash_currency;
+    return Boolean(methodCurrency && methodCurrency !== currencyConfig.baseCurrency);
+  });
+  const autoCashIndex =
+    cashIndices.length === 0
+      ? -1
+      : secondaryCashIndices.length > 0
+        ? secondaryCashIndices[secondaryCashIndices.length - 1]
+        : cashIndices[cashIndices.length - 1];
+  const nonAutoCents = payments.reduce(
+    (sum, payment, index) => sum + (index === autoCashIndex ? 0 : toCents(payment.amount)),
+    0,
+  );
+  const paymentDetails = payments.map((payment, index) => {
+    const method = methodById.get(payment.payment_method_id);
+    const isCash = Boolean(method?.is_cash);
+    const autoAmount = payments.length === 1 || index === autoCashIndex;
+    const netCents =
+      payments.length === 1
+        ? toCents(total)
+        : autoAmount
+          ? Math.max(0, toCents(total) - nonAutoCents)
+          : toCents(payment.amount);
+    const cash = isCash
+      ? resolveCashPayment({
+          baseCurrency: currencyConfig.baseCurrency,
+          methodCurrency: method?.cash_currency,
+          netCents,
+          isSinglePayment: payments.length === 1,
+          rates,
+          saleEquivalents: equivalents,
+          rawReceived: payment.cash_received,
+        })
+      : null;
+    return { method, isCash, autoAmount, netCents, cash };
   });
   const unassignedCents = toCents(total) - paymentDetails.reduce((sum, payment) => sum + payment.netCents, 0);
-  const invalidPayments = payments.some((payment, index) => {
-    const { netCents, received } = paymentDetails[index];
-    return !activeMethods.some((method) => method.id === payment.payment_method_id)
-      || netCents <= 0 || netCents >= 100_000_000_000_000
-      || (received !== undefined && (toCents(received) < netCents || received >= 1_000_000_000_000));
+  const invalidPayments = payments.some((_, index) => {
+    const { method, netCents, cash } = paymentDetails[index];
+    return !method || netCents <= 0 || netCents >= 100_000_000_000_000 || (cash !== null && !cash.valid);
   });
   const money = (amount: number) => formatMoney(amount, currencyConfig.baseCurrency);
+  const discountOpen = features.allow_discounts && Boolean(openExtras[active].discount || discount > 0);
+  const noteOpen = features.allow_sale_notes && Boolean(openExtras[active].note || draft.note.trim().length > 0);
+
+  function setExtraOpen(field: "discount" | "note", isOpen: boolean) {
+    setOpenExtras((current) => ({
+      ...current,
+      [active]: { ...current[active], [field]: isOpen },
+    }));
+  }
+  function formatMethodOption(method: PaymentMethod) {
+    if (!method.is_cash || !method.cash_currency || method.cash_currency === currencyConfig.baseCurrency) {
+      return method.name;
+    }
+    if (
+      method.name.toUpperCase().includes(method.cash_currency) ||
+      (method.cash_currency === "VES" && /\bbs\b/i.test(method.name))
+    ) {
+      return method.name;
+    }
+    return `${method.name} (${method.cash_currency})`;
+  }
 
   function updatePayment(index: number, fields: Partial<Payment>) {
     setPayments((current) => current.map((payment, position) => position === index ? { ...payment, ...fields } : payment));
@@ -315,7 +367,7 @@ export function PosForm({
       </section>
 
       {mobileCartOpen && <button aria-label="Minimizar carrito" className="fixed inset-0 z-20 bg-black/35 backdrop-blur-[1px] xl:hidden" onClick={() => setMobileCartOpen(false)} type="button" />}
-      <aside className="fixed inset-x-3 bottom-[calc(4.5rem_+_env(safe-area-inset-bottom))] z-40 flex max-h-[calc(100dvh_-_10rem_-_env(safe-area-inset-bottom))] flex-col overflow-hidden rounded-2xl border bg-surface shadow-2xl xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-0 xl:z-auto xl:max-h-[calc(100dvh_-_9rem)] xl:self-start xl:shadow-none">
+      <aside className="fixed inset-x-3 bottom-[calc(4.5rem_+_env(safe-area-inset-bottom))] z-40 flex max-h-[calc(100dvh_-_10rem_-_env(safe-area-inset-bottom))] flex-col overflow-hidden rounded-2xl border bg-surface shadow-2xl xl:sticky xl:inset-x-auto xl:bottom-auto xl:top-0 xl:z-auto xl:max-h-[calc(100dvh_-_13rem)] xl:self-start xl:shadow-none">
         <div aria-label="Carritos de venta" role="group" className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-background p-1 m-2 xl:mx-4 xl:mt-4">
           {cartSlots.map((slot) => {
             const count = drafts[slot].items.length;
@@ -336,7 +388,8 @@ export function PosForm({
           <span className="min-w-0 flex-1 truncate text-sm font-bold" aria-live="polite">{money(total)}</span>
           <span className="flex items-center gap-1 text-xs font-semibold text-brand">{mobileCartOpen ? <><span>Cerrar carrito</span><ChevronDown className="size-4" /></> : <><span>Ver carrito</span><ChevronUp className="size-4" /></>}</span>
         </button>
-        <div id="pos-cart-details" className={cn("min-h-0 overflow-y-auto overscroll-contain p-4 xl:block xl:p-5", !mobileCartOpen && "hidden")}>
+        <div id="pos-cart-details" className={cn("min-h-0 flex-1 flex-col xl:flex", mobileCartOpen ? "flex" : "hidden")}>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 xl:px-5 xl:py-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ShoppingCart className="size-5 text-brand" />
@@ -458,8 +511,7 @@ export function PosForm({
         {saleType === "cash" && <>
         <div className="mt-5 grid gap-3">
         {payments.map((payment, index) => {
-          const { isCash, autoAmount, netCents, received } = paymentDetails[index];
-          const difference = (received === undefined ? netCents : toCents(received)) - netCents;
+          const { isCash, autoAmount, netCents, cash } = paymentDetails[index];
           return (
             <div className="grid gap-2" key={index}>
               <div className="flex items-end gap-2">
@@ -470,30 +522,61 @@ export function PosForm({
                     required value={payment.payment_method_id}>
                     <option value="">Selecciona</option>
                     {activeMethods.filter((method) => !payments.some((entry, position) => position !== index && entry.payment_method_id === method.id))
-                      .map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}
+                      .map((method) => <option key={method.id} value={method.id}>{formatMethodOption(method)}</option>)}
                   </select>
                 </label>
                 {index > 0 && <button aria-label={`Quitar pago ${index + 1}`} className="grid size-11 shrink-0 place-items-center text-red-600"
                   onClick={() => setPayments((current) => current.filter((_, position) => position !== index))} type="button"><Trash2 className="size-4" /></button>}
               </div>
               {!autoAmount && payment.payment_method_id && <label className="grid gap-1 text-sm font-semibold">
-                Monto aplicado
-                <input className="h-11 rounded-xl border px-3" min="0.01" max="999999999999.99"
+                Monto aplicado ({currencyConfig.baseCurrency})
+                <input aria-label="Monto aplicado" className="h-11 rounded-xl border px-3" min="0.01" max="999999999999.99"
                   onChange={(event) => updatePayment(index, { amount: Number(event.target.value) })}
                   required step="0.01" type="number" inputMode="decimal" value={payment.amount || ""} />
               </label>}
-              {isCash && <div className="grid gap-2 rounded-xl border bg-background p-3">
-                {payments.length > 1 && autoAmount && <p className="text-sm">Por cobrar en efectivo: <strong>{money(netCents / 100)}</strong></p>}
-                <label className="grid gap-1 text-sm font-semibold">
-                  Efectivo recibido ({currencyConfig.baseCurrency})
-                  <input className="h-11 min-w-0 rounded-xl border bg-surface px-3" min="0.01" max="999999999999.99"
-                    onChange={(event) => updatePayment(index, { cash_received: event.target.value })}
-                    placeholder="Pago exacto si se deja vacío" step="0.01" type="number" inputMode="decimal" value={payment.cash_received ?? ""} />
-                </label>
-                <p aria-live="polite" className={cn("text-sm font-bold", difference < 0 ? "text-red-600" : "text-brand-strong")}>
-                  {difference < 0 ? `Faltan ${money(-difference / 100)}` : `Vuelto: ${money(difference / 100)}`}
-                </p>
-              </div>}
+              {isCash && cash && (
+                <div className="grid gap-2 rounded-xl border bg-background p-3">
+                  {!cash.rateAvailable ? (
+                    <p className="text-xs font-semibold text-red-600" role="alert">
+                      Activa una tasa vigente para {cash.cashCurrency} en Configuración → Monedas o elige otro método de pago.
+                    </p>
+                  ) : (
+                    <>
+                      {cash.isSecondaryCurrency ? (
+                        <p className="text-sm">
+                          Por cobrar en efectivo: <strong>{formatCashAmount(cash.due, cash.cashCurrency, currencyConfig.baseCurrency)}</strong>
+                          {payments.length > 1 && <span className="ml-1 text-xs text-muted">({money(netCents / 100)})</span>}
+                        </p>
+                      ) : (
+                        payments.length > 1 && autoAmount && <p className="text-sm">Por cobrar en efectivo: <strong>{money(netCents / 100)}</strong></p>
+                      )}
+                      <label className="grid gap-1 text-sm font-semibold">
+                        Efectivo recibido ({cash.cashCurrency})
+                        <input className="h-11 min-w-0 rounded-xl border bg-surface px-3" min="0.01" max="999999999999.99"
+                          onChange={(event) => updatePayment(index, { cash_received: event.target.value })}
+                          placeholder="Pago exacto si se deja vacío" step="0.01" type="number" inputMode="decimal" value={payment.cash_received ?? ""} />
+                      </label>
+                      <div aria-live="polite" className="space-y-0.5">
+                        <p className={cn("text-sm font-bold", cash.differenceCents < 0 ? "text-red-600" : "text-brand-strong")}>
+                          {cash.differenceCents < 0
+                            ? `Faltan ${formatCashAmount(cash.shortfall, cash.cashCurrency, currencyConfig.baseCurrency)}`
+                            : `Vuelto: ${formatCashAmount(cash.change, cash.cashCurrency, currencyConfig.baseCurrency)}`}
+                        </p>
+                        {cash.differenceCents > 0 && !cash.isSecondaryCurrency && cash.changeEquivalents.length > 0 && (
+                          <p className="text-xs text-muted">
+                            Equivalente vuelto: {cash.changeEquivalents.map((entry) => formatCurrencyAmount(entry.amount, entry.currency)).join(" · ")}
+                          </p>
+                        )}
+                        {cash.differenceCents > 0 && cash.isSecondaryCurrency && cash.baseChangeReference !== null && (
+                          <p className="text-xs text-muted">
+                            Referencia: {money(cash.baseChangeReference)}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
@@ -507,83 +590,146 @@ export function PosForm({
           name="payments"
           type="hidden"
           value={JSON.stringify(
-            payments.map((payment, index) => ({
-              payment_method_id: payment.payment_method_id,
-              amount: paymentDetails[index].netCents / 100,
-              cash_received: paymentDetails[index].received,
-            })),
+            payments.map((payment, index) => {
+              const detail = paymentDetails[index];
+              return {
+                payment_method_id: payment.payment_method_id,
+                amount: detail.netCents / 100,
+                ...(detail.cash?.received !== undefined ? { cash_received: detail.cash.received } : {}),
+                ...(detail.cash?.isSecondaryCurrency ? { cash_currency: detail.cash.cashCurrency } : {}),
+              };
+            }),
           )}
         />
         <input name="currency_code" type="hidden" value={currencyConfig.baseCurrency} />
         </>}
-        {features.allow_discounts ? (
-          <label className="mt-4 block text-sm font-semibold">
-            Descuento
+        {((features.allow_discounts && !discountOpen) || (features.allow_sale_notes && !noteOpen)) && (
+          <div className="mt-4 flex flex-wrap gap-2">
+            {features.allow_discounts && !discountOpen && (
+              <button
+                aria-expanded={false}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border bg-background px-3 text-xs font-semibold text-muted transition hover:border-brand hover:text-brand-strong"
+                onClick={() => setExtraOpen("discount", true)}
+                type="button"
+              >
+                <Plus aria-hidden="true" className="size-3.5" /> Descuento
+              </button>
+            )}
+            {features.allow_sale_notes && !noteOpen && (
+              <button
+                aria-expanded={false}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border bg-background px-3 text-xs font-semibold text-muted transition hover:border-brand hover:text-brand-strong"
+                onClick={() => setExtraOpen("note", true)}
+                type="button"
+              >
+                <Plus aria-hidden="true" className="size-3.5" /> Nota
+              </button>
+            )}
+          </div>
+        )}
+        {discountOpen ? (
+          <div className="mt-4">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-semibold" htmlFor="pos-discount-input">Descuento</label>
+              <button
+                className="text-xs font-semibold text-muted hover:text-brand"
+                onClick={() => {
+                  updateDraft({ discount: 0 });
+                  setExtraOpen("discount", false);
+                }}
+                type="button"
+              >
+                {discount > 0 ? "Quitar" : "Ocultar"}
+              </button>
+            </div>
             <input
-              className="mt-2 h-11 w-full rounded-xl border px-3"
+              className="mt-1.5 h-11 w-full rounded-xl border px-3"
+              id="pos-discount-input"
               max={subtotal}
               min="0"
               name="discount"
-              onChange={(event) => updateDraft({ discount: Number(event.target.value) })}
+              onChange={(event) => {
+                setExtraOpen("discount", true);
+                updateDraft({ discount: Number(event.target.value) });
+              }}
               step="0.01"
               type="number"
               value={discount}
             />
-          </label>
+          </div>
         ) : (
           <input name="discount" type="hidden" value="0" />
         )}
-        {features.allow_sale_notes ? (
-          <label className="mt-4 block text-sm font-semibold">
-            Nota
+        {noteOpen ? (
+          <div className="mt-4">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-semibold" htmlFor="pos-note-input">Nota</label>
+              <button
+                className="text-xs font-semibold text-muted hover:text-brand"
+                onClick={() => {
+                  updateDraft({ note: "" });
+                  setExtraOpen("note", false);
+                }}
+                type="button"
+              >
+                {draft.note.trim().length > 0 ? "Quitar" : "Ocultar"}
+              </button>
+            </div>
             <textarea
-              className="mt-2 min-h-20 w-full rounded-xl border p-3"
+              className="mt-1.5 min-h-20 w-full rounded-xl border p-3"
+              id="pos-note-input"
               maxLength={500}
               name="note"
-              onChange={(event) => updateDraft({ note: event.target.value })}
+              onChange={(event) => {
+                setExtraOpen("note", true);
+                updateDraft({ note: event.target.value });
+              }}
               value={draft.note}
             />
-          </label>
+          </div>
         ) : (
           <input name="note" type="hidden" value="" />
         )}
-        <div className="mt-5 space-y-2 border-t pt-4 text-sm">
-          <div className="flex justify-between">
-            <span>Subtotal</span>
-            <span>{formatMoney(subtotal, currencyConfig.baseCurrency)}</span>
-          </div>
-          <div className="flex justify-between text-lg font-bold">
-            <span>Total</span>
-            <span>{formatMoney(total, currencyConfig.baseCurrency)}</span>
-          </div>
-          <CurrencyEquivalents className="justify-end text-right" values={equivalents} />
-          {saleType === "cash" && payments.length > 1 && (
-            <div className="flex justify-between text-xs">
-              <span>Por asignar</span>
-              <span className={unassignedCents === 0 ? "text-brand" : "text-red-600"}>
-                {money(unassignedCents / 100)}
-              </span>
-            </div>
-          )}
         </div>
-        {state.error && state.slot === active && (
-          <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">
-            {state.error}
-          </p>
-        )}
-        <Button
-          className="mt-5 h-12 w-full"
-          disabled={
-            pending ||
-            cart.length === 0 ||
-            unavailable.length > 0 || exceedsStock || missingCustomer ||
-            discount > subtotal ||
-            (saleType === "cash" && (invalidPayments || unassignedCents !== 0))
-          }
-          type="submit"
-        >
-          {pending ? "Confirmando..." : "Confirmar venta"}
-        </Button>
+        <div className="shrink-0 border-t bg-surface p-4 xl:px-5 xl:py-4">
+          <div className="space-y-1.5 text-sm">
+            <div className="flex justify-between">
+              <span>Subtotal</span>
+              <span>{formatMoney(subtotal, currencyConfig.baseCurrency)}</span>
+            </div>
+            <div className="flex justify-between text-lg font-bold">
+              <span>Total</span>
+              <span>{formatMoney(total, currencyConfig.baseCurrency)}</span>
+            </div>
+            <CurrencyEquivalents className="justify-end text-right" values={equivalents} />
+            {saleType === "cash" && payments.length > 1 && (
+              <div className="flex justify-between text-xs">
+                <span>Por asignar</span>
+                <span className={unassignedCents === 0 ? "text-brand" : "text-red-600"}>
+                  {money(unassignedCents / 100)}
+                </span>
+              </div>
+            )}
+          </div>
+          {state.error && state.slot === active && (
+            <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">
+              {state.error}
+            </p>
+          )}
+          <Button
+            className="mt-3.5 h-12 w-full"
+            disabled={
+              pending ||
+              cart.length === 0 ||
+              unavailable.length > 0 || exceedsStock || missingCustomer ||
+              discount > subtotal ||
+              (saleType === "cash" && (invalidPayments || unassignedCents !== 0))
+            }
+            type="submit"
+          >
+            {pending ? "Confirmando..." : "Confirmar venta"}
+          </Button>
+        </div>
         </div>
       </aside>
       {presentationProduct && <PresentationDialog
@@ -608,6 +754,7 @@ export function PosForm({
               <button className="min-h-11 rounded-xl border bg-surface text-sm font-semibold" onClick={() => setShowClearDialog(false)} type="button">Cancelar</button>
               <button className="min-h-11 rounded-xl bg-red-700 text-sm font-semibold text-white hover:bg-red-800" onClick={() => {
                 store.clear(active);
+                setOpenExtras((current) => ({ ...current, [active]: {} }));
                 setShowClearDialog(false);
               }} type="button">Limpiar carrito</button>
             </div>

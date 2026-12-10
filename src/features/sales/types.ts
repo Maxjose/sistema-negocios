@@ -35,6 +35,7 @@ export type SalePayment = {
   id: string;
   payment_method_name: string;
   amount: number;
+  cash_due?: number | null;
   cash_received: number | null;
   change_given: number | null;
   cash_currency: string | null;

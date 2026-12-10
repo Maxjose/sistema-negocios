@@ -1,4 +1,5 @@
 import { formatQuantity, type SaleUnit } from "@/features/catalog/measurement";
+import { formatCurrencyAmount } from "@/features/currency/conversion";
 import { formatMoney } from "@/lib/money";
 
 export function debtWhatsappUrl(input: {
@@ -54,9 +55,11 @@ export function invoiceWhatsappUrl(input: {
     `*Total: ${money(input.total)}*`,
     ...equivalents,
     `Método de pago: ${input.paymentMethod}`,
-    ...(input.cashPayments ?? []).map((payment) =>
-      `${payment.method}: recibido ${formatMoney(payment.received, payment.currency)} · vuelto ${formatMoney(payment.change, payment.currency)}`,
-    ),
+    ...(input.cashPayments ?? []).map((payment) => {
+      const formatCash = (amount: number) =>
+        payment.currency === input.currency ? formatMoney(amount, payment.currency) : formatCurrencyAmount(amount, payment.currency);
+      return `${payment.method}: recibido ${formatCash(payment.received)} · vuelto ${formatCash(payment.change)}`;
+    }),
     "",
     "Gracias por su compra.",
   ].join("\n");

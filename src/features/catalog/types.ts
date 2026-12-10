@@ -10,8 +10,15 @@ export type PaymentMethod = {
   id: string;
   name: string;
   is_cash?: boolean;
+  cash_currency?: string | null;
   is_active: boolean;
   display_order: number;
+};
+
+export type CashCurrencyOption = {
+  value: string;
+  code: string;
+  label: string;
 };
 
 export type BusinessFeatures = {

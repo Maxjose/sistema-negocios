@@ -22,7 +22,7 @@ export default async function NewSalePage({ searchParams }: { searchParams: Prom
     <div>
       <p className="text-sm text-muted">Punto de venta{seller && ` · ${profile.full_name}`}</p>
       <h2 className="mt-1 text-2xl font-bold">Registrar venta</h2>
-      <div className="mt-7">
+      <div className="mt-5">
         <PosForm {...pos} key={`${draftScope}:${initialSlot ?? "actual"}`} draftScope={draftScope} initialSlot={initialSlot} />
       </div>
     </div>

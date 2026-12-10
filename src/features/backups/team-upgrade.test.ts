@@ -70,3 +70,21 @@ it("restaura un respaldo anterior a proveedores con el módulo desactivado", () 
   original.data.products[0].supplier_id = "forged";
   expect(() => upgradeTeamSnapshot(original, supplierSchemas)).toThrow("incompatibles");
 });
+
+it("adapta respaldos previos al efectivo multimoneda completando cash_currency y cash_due", () => {
+  const original = snapshot("f".repeat(32));
+  original.data.payment_methods = [{ id: "m1", name: "Efectivo", is_cash: true }, { id: "m2", name: "Zelle", is_cash: false }];
+  original.data.sale_payments = [
+    { id: "p1", amount: 12.5, cash_received: 20, change_given: 7.5, cash_currency: "USD" },
+    { id: "p2", amount: 5, cash_received: null, change_given: null, cash_currency: null },
+  ];
+  const cashSchemas = { ...schemas, cashCurrencyPrevious: original.schema };
+  const upgraded = upgradeTeamSnapshot(original, cashSchemas);
+  expect(upgraded.schema).toBe(schemas.current);
+  expect(upgraded.data.payment_methods.map((method) => method.cash_currency)).toEqual([null, null]);
+  expect(upgraded.data.sale_payments.map((payment) => payment.cash_due)).toEqual([12.5, null]);
+  expect(original.data.sale_payments[0]).not.toHaveProperty("cash_due");
+  const forged = structuredClone(original);
+  forged.data.payment_methods[0].cash_currency = "VES";
+  expect(() => upgradeTeamSnapshot(forged, cashSchemas)).toThrow("incompatibles");
+});

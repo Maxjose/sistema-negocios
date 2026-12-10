@@ -33,13 +33,43 @@ export default async function SettingsPage() {
   );
 }
 
+const currencyLabels: Record<string, string> = {
+  USD: "Dólares (USD)",
+  VES: "Bolívares (VES)",
+  COP: "Pesos colombianos (COP)",
+  EUR: "Euros (EUR)",
+};
+
 async function GeneralSettings() {
-  const [categories, methods, accentTheme] = await Promise.all([getCategories(), getPaymentMethods(), getBusinessAccent()]);
+  const [categories, methods, accentTheme, features, currencyConfig] = await Promise.all([
+    getCategories(),
+    getPaymentMethods(),
+    getBusinessAccent(),
+    getBusinessFeatures(),
+    getCurrencyDisplayConfig(),
+  ]);
+  const formatCurrencyOption = (code: string) => currencyLabels[code] ?? code;
+  const cashCurrencies = [
+    {
+      value: "",
+      code: currencyConfig.baseCurrency,
+      label: `${formatCurrencyOption(currencyConfig.baseCurrency)} · Moneda base`,
+    },
+    ...(features.enable_multicurrency
+      ? currencyConfig.currencies.map((currency) => ({
+          value: currency.currency_code,
+          code: currency.currency_code,
+          label: currency.is_enabled
+            ? formatCurrencyOption(currency.currency_code)
+            : `${formatCurrencyOption(currency.currency_code)} · activar en Monedas`,
+        }))
+      : []),
+  ];
   return (
     <>
       <div className="mt-6 grid gap-6 xl:grid-cols-2">
         <section className="min-w-0 overflow-hidden rounded-2xl border bg-surface p-4 sm:p-5"><h3 className="font-bold">Categorías</h3><p className="mb-5 mt-1 text-sm text-muted">Organiza el catálogo de productos.</p><CategoryCreateForm /><SortableSettingsList items={categories} key={categories.map((item) => item.id).join()} kind="categories" /></section>
-        <section className="min-w-0 overflow-hidden rounded-2xl border bg-surface p-4 sm:p-5"><h3 className="font-bold">Métodos de pago</h3><p className="mb-5 mt-1 text-sm text-muted">Define las opciones para registrar ventas.</p><PaymentCreateForm /><SortableSettingsList items={methods} key={methods.map((item) => `${item.id}:${item.is_cash}`).join()} kind="payment_methods" /></section>
+        <section className="min-w-0 overflow-hidden rounded-2xl border bg-surface p-4 sm:p-5"><h3 className="font-bold">Métodos de pago</h3><p className="mb-5 mt-1 text-sm text-muted">Define las opciones para registrar ventas.</p><PaymentCreateForm cashCurrencies={cashCurrencies} /><SortableSettingsList cashCurrencies={cashCurrencies} items={methods} key={methods.map((item) => `${item.id}:${item.is_cash}:${item.cash_currency ?? ""}`).join()} kind="payment_methods" /></section>
       </div>
       <AccentThemePicker initialTheme={accentTheme} />
     </>

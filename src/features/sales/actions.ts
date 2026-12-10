@@ -27,6 +27,7 @@ const saleSchema = z.object({
     payment_method_id: z.string(),
     amount: z.number().min(0).max(999_999_999_999.99).multipleOf(0.01),
     cash_received: z.number().positive().max(999_999_999_999.99).multipleOf(0.01).optional(),
+    cash_currency: z.string().regex(/^[A-Z]{3}$/).optional(),
   })).max(5),
   discount: z.number().min(0).max(999_999_999_999.99).refine((amount) => Number(amount.toFixed(2)) === amount),
   note: z.string().max(500),
@@ -68,8 +69,11 @@ export async function confirmSale(_state: SaleState, formData: FormData): Promis
     return { error: "Selecciona el cliente y la fecha de vencimiento." };
   }
   if (parsed.data.sale_type === "cash" && (!parsed.data.payments.length || !/^[A-Z]{3}$/.test(parsed.data.currency_code) ||
-    parsed.data.payments.some((payment) => !z.uuid().safeParse(payment.payment_method_id).success || payment.amount <= 0 ||
-      (payment.cash_received !== undefined && payment.cash_received < payment.amount)))) {
+    parsed.data.payments.some((payment) => {
+      const sameCurrency = !payment.cash_currency || payment.cash_currency === parsed.data.currency_code;
+      return !z.uuid().safeParse(payment.payment_method_id).success || payment.amount <= 0 ||
+        (sameCurrency && payment.cash_received !== undefined && payment.cash_received < payment.amount);
+    }))) {
     return { error: "Revisa los métodos y montos de pago." };
   }
   const { data, error } = await supabase.rpc("confirm_pos_sale", {
@@ -84,6 +88,7 @@ export async function confirmSale(_state: SaleState, formData: FormData): Promis
   });
   if (error) {
     if (error.message.includes("SALE_RATE_CHANGED")) return { error: "La tasa o el redondeo cambió. Revisa el carrito antes de confirmar.", refreshCatalog: true };
+    if (error.message.includes("CASH_CURRENCY_UNAVAILABLE")) return { error: "La moneda de este método en efectivo no tiene una tasa activa. Actívala en Configuración → Monedas o elige otro método.", refreshCatalog: true };
     if (error.message.includes("SALE_PRICE_CHANGED")) return { error: "El precio de un producto cambió. Revisa el carrito antes de confirmar.", refreshCatalog: true };
     if (error.message.includes("SELLER_DISCOUNTS_DISABLED")) return { error: "El dueño no ha autorizado descuentos para tu cuenta." };
     if (error.message.includes("SELLER_CREDITS_DISABLED")) return { error: "El dueño no ha autorizado ventas a crédito para tu cuenta." };

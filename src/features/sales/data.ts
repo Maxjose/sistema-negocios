@@ -49,7 +49,7 @@ export async function getSale(id: string): Promise<Sale | null> {
   const supabase = await client();
   const { data, error } = await supabase
     .from("sales")
-    .select("id, sale_number, sold_at, subtotal, total, total_cost, gross_profit, discount, payment_method_name, customer_name, customers(phone), status, note, void_reason, voided_at, created_by, seller:profiles!sales_created_by_fkey(full_name), sale_items(id, product_name, product_sku, quantity, sale_unit, unit_cost, unit_price::text, subtotal, gross_profit, presentation_id, presentation_name, units_per_presentation), sale_payments(id, payment_method_name, amount, cash_received, change_given, cash_currency), sale_exchange_rates(id, base_currency, quote_currency, rate, rounding_increment, source, effective_date, rounding_strategy)")
+    .select("id, sale_number, sold_at, subtotal, total, total_cost, gross_profit, discount, payment_method_name, customer_name, customers(phone), status, note, void_reason, voided_at, created_by, seller:profiles!sales_created_by_fkey(full_name), sale_items(id, product_name, product_sku, quantity, sale_unit, unit_cost, unit_price::text, subtotal, gross_profit, presentation_id, presentation_name, units_per_presentation), sale_payments(id, payment_method_name, amount, cash_due, cash_received, change_given, cash_currency), sale_exchange_rates(id, base_currency, quote_currency, rate, rounding_increment, source, effective_date, rounding_strategy)")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);

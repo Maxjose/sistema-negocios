@@ -45,7 +45,7 @@ export async function getPaymentMethods(): Promise<PaymentMethod[]> {
   const supabase = await ownerClient();
   const { data, error } = await supabase
     .from("payment_methods")
-    .select("id, name, is_active, display_order, is_cash")
+    .select("id, name, is_active, display_order, is_cash, cash_currency")
     .order("display_order")
     .order("name");
   if (error) throw new Error(error.message);

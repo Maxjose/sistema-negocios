@@ -15,6 +15,23 @@ type AppRelease = {
 // Versiones públicas, de más reciente a más antigua. Guía: docs/RELEASES.md.
 export const APP_RELEASES: readonly AppRelease[] = [
   {
+    version: "1.7.0",
+    date: "2026-12-10",
+    summary: "Cobra y calcula vuelto en bolívares, consulta el equivalente del vuelto en dólares y trabaja con una caja más compacta.",
+    changes: [
+      {
+        kind: "feature",
+        title: "Efectivo y vuelto en bolívares",
+        description: "Configura la moneda de cada método en efectivo para separar Efectivo USD y Efectivo Bs. Al cobrar en bolívares, la caja muestra el monto exacto por cobrar y el vuelto en bolívares; al cobrar en dólares, muestra debajo el equivalente del vuelto en bolívares.",
+      },
+      {
+        kind: "feature",
+        title: "Caja más compacta y resumen fijo",
+        description: "Los campos de descuento y nota arrancan contraídos para aprovechar mejor la pantalla, mientras que el total y el botón de confirmar venta permanecen siempre visibles al fondo del carrito.",
+      },
+    ],
+  },
+  {
     version: "1.6.0",
     date: "2026-12-09",
     summary: "Gestiona proveedores, registra compras y lleva el saldo de tus facturas a crédito.",

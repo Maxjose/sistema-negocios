@@ -32,9 +32,19 @@ export default async function SaleDetailPage({ params, searchParams }: {
     timeZone: business.timezone,
   }).format(new Date(sale.sold_at));
   const money = (amount: number) => formatMoney(amount, business.currency_code);
+  const formatCash = (amount: number, currency: string) =>
+    currency === business.currency_code ? money(amount) : formatCurrencyAmount(amount, currency);
+  const hasMultiplePayments = (sale.sale_payments?.length ?? 0) > 1;
   const cashPayments = (sale.sale_payments ?? []).flatMap((payment) =>
     payment.cash_received != null && payment.change_given != null && payment.cash_currency
-      ? [{ id: payment.id, method: payment.payment_method_name, received: Number(payment.cash_received), change: Number(payment.change_given), currency: payment.cash_currency }]
+      ? [{
+          id: payment.id,
+          method: payment.payment_method_name,
+          due: payment.cash_due == null ? null : Number(payment.cash_due),
+          received: Number(payment.cash_received),
+          change: Number(payment.change_given),
+          currency: payment.cash_currency,
+        }]
       : [],
   );
   const items = (sale.sale_items ?? []).map((item) => ({
@@ -175,9 +185,12 @@ export default async function SaleDetailPage({ params, searchParams }: {
           </div>
           {cashPayments.map((payment) => (
             <dl className="mt-3 grid gap-2 rounded-xl border p-4 text-sm" key={payment.id}>
-              {cashPayments.length > 1 && <div className="font-semibold"><dt className="sr-only">Método</dt><dd>{payment.method}</dd></div>}
-              <div className="flex justify-between gap-3"><dt>Efectivo recibido</dt><dd>{formatMoney(payment.received, payment.currency)}</dd></div>
-              <div className="flex justify-between gap-3 font-semibold"><dt>Vuelto</dt><dd>{formatMoney(payment.change, payment.currency)}</dd></div>
+              {(cashPayments.length > 1 || hasMultiplePayments) && <div className="font-semibold"><dt className="sr-only">Método</dt><dd>{payment.method}</dd></div>}
+              {hasMultiplePayments && payment.due != null && payment.currency !== business.currency_code && (
+                <div className="flex justify-between gap-3 text-muted"><dt>Por cobrar en efectivo</dt><dd>{formatCash(payment.due, payment.currency)}</dd></div>
+              )}
+              <div className="flex justify-between gap-3"><dt>Efectivo recibido</dt><dd>{formatCash(payment.received, payment.currency)}</dd></div>
+              <div className="flex justify-between gap-3 font-semibold"><dt>Vuelto</dt><dd>{formatCash(payment.change, payment.currency)}</dd></div>
             </dl>
           ))}
           {sale.note && <div className="mt-5"><p className="text-xs font-semibold uppercase text-muted">Nota</p><p className="mt-1 text-sm">{sale.note}</p></div>}

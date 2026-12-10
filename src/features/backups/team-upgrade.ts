@@ -2,7 +2,7 @@ import { BackupError } from "./format";
 import { upgradePricingSnapshot } from "./pricing-upgrade";
 import { SUPPLIER_BACKUP_TABLES, type DatabaseSnapshot } from "./types";
 
-export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { current: string; previous: string | null; pricingLegacy: string | null; roundingPrevious?: string | null; presentationPrevious?: string | null; supplierPrevious?: string | null }) {
+export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { current: string; previous: string | null; pricingLegacy: string | null; roundingPrevious?: string | null; presentationPrevious?: string | null; supplierPrevious?: string | null; cashCurrencyPrevious?: string | null }) {
   if (snapshot.schema === schemas.current) {
     if (schemas.presentationPrevious && !Array.isArray(snapshot.data.product_presentations)) {
       throw new BackupError("Faltan las presentaciones en el respaldo.");
@@ -12,15 +12,19 @@ export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { curre
     }
     return snapshot;
   }
+  const addCashCurrency = Boolean(schemas.cashCurrencyPrevious);
+  if (snapshot.schema === schemas.cashCurrencyPrevious) {
+    return finishUpgrade(structuredClone(snapshot), schemas.current, false, false, false, true);
+  }
   const addSuppliers = Boolean(schemas.supplierPrevious);
   if (snapshot.schema === schemas.supplierPrevious) {
-    return finishUpgrade(structuredClone(snapshot), schemas.current, false, false, true);
+    return finishUpgrade(structuredClone(snapshot), schemas.current, false, false, true, addCashCurrency);
   }
   if (snapshot.schema === schemas.presentationPrevious) {
-    return finishUpgrade(structuredClone(snapshot), schemas.current, true, false, addSuppliers);
+    return finishUpgrade(structuredClone(snapshot), schemas.current, true, false, addSuppliers, addCashCurrency);
   }
   if (snapshot.schema === schemas.roundingPrevious) {
-    return finishUpgrade(structuredClone(snapshot), schemas.current, Boolean(schemas.presentationPrevious), true, addSuppliers);
+    return finishUpgrade(structuredClone(snapshot), schemas.current, Boolean(schemas.presentationPrevious), true, addSuppliers, addCashCurrency);
   }
   if (!schemas.previous || snapshot.schema !== schemas.previous && snapshot.schema !== schemas.pricingLegacy) throw new BackupError("La estructura del respaldo no es compatible con esta versión.");
   const upgraded = snapshot.schema === schemas.pricingLegacy
@@ -42,10 +46,10 @@ export function upgradeTeamSnapshot(snapshot: DatabaseSnapshot, schemas: { curre
       throw new BackupError("El respaldo no corresponde a la estructura anterior de pagos.");
     }
   }
-  return finishUpgrade(upgraded, schemas.current, Boolean(schemas.presentationPrevious), Boolean(schemas.roundingPrevious), addSuppliers);
+  return finishUpgrade(upgraded, schemas.current, Boolean(schemas.presentationPrevious), Boolean(schemas.roundingPrevious), addSuppliers, addCashCurrency);
 }
 
-function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPresentations: boolean, addRounding: boolean, addSuppliers: boolean) {
+function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPresentations: boolean, addRounding: boolean, addSuppliers: boolean, addCashCurrency: boolean) {
   if (addPresentations) {
     if ((snapshot.data.product_presentations?.length ?? 0) > 0) throw new BackupError("El respaldo no corresponde a la estructura anterior al uso de presentaciones.");
     snapshot.data.product_presentations = [];
@@ -69,6 +73,18 @@ function finishUpgrade(snapshot: DatabaseSnapshot, fingerprint: string, addPrese
     for (const table of SUPPLIER_BACKUP_TABLES) snapshot.data[table] = [];
     for (const business of snapshot.data.businesses) business.enable_suppliers = false;
     for (const product of snapshot.data.products) product.supplier_id = null;
+  }
+  if (addCashCurrency) {
+    if (
+      snapshot.data.payment_methods.some((method) => method.cash_currency != null) ||
+      snapshot.data.sale_payments.some((payment) => payment.cash_due != null)
+    ) {
+      throw new BackupError("El respaldo contiene datos de efectivo incompatibles con su versión.");
+    }
+    for (const method of snapshot.data.payment_methods) method.cash_currency = null;
+    for (const payment of snapshot.data.sale_payments) {
+      payment.cash_due = payment.cash_received != null ? payment.amount : null;
+    }
   }
   snapshot.schema = fingerprint;
   return snapshot;
